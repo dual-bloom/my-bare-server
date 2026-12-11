@@ -7,7 +7,8 @@
   },
   "dependencies": {
     "@tomphttp/bare-server-node": "^2.0.5",
-    "@titaniumnetwork-dev/ultraviolet": "^2.0.0",
-    "express": "^4.19.2"
+    "@titaniumnetwork-dev/ultraviolet": "^3.2.7",
+    "@mercuryworkshop/bare-mux": "^2.1.6",
+    "@mercuryworkshop/bare-as-module3": "^2.2.5"
   }
 }
