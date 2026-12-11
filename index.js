@@ -5,13 +5,6 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 
-import { createBareServer } from "@tomphttp/bare-server-node";
-import { uvPath } from "@titaniumnetwork-dev/ultraviolet";
-import { createRequire } from "node:module";
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-
 const require = createRequire(import.meta.url);
 const baremuxPath = path.dirname(require.resolve("@mercuryworkshop/bare-mux"));
 const bareModulePath = path.dirname(require.resolve("@mercuryworkshop/bare-as-module3"));
