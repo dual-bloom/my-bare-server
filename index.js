@@ -1,10 +1,13 @@
 import { createBareServer } from "@tomphttp/bare-server-node";
 import { uvPath } from "@titaniumnetwork-dev/ultraviolet";
-import { baremuxPath } from "@mercuryworkshop/bare-mux/node";
-import { bareModulePath } from "@mercuryworkshop/bare-as-module3/node";
+import { createRequire } from "node:module";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+
+const require = createRequire(import.meta.url);
+const baremuxPath = path.dirname(require.resolve("@mercuryworkshop/bare-mux/package.json")) + "/dist";
+const bareModulePath = path.dirname(require.resolve("@mercuryworkshop/bare-as-module3/package.json")) + "/dist";
 
 const bare = createBareServer("/bare/");
 const server = http.createServer();
@@ -18,7 +21,8 @@ const mimeTypes = {
 };
 
 function serveStatic(res, baseDir, relPath) {
-  const filePath = path.join(baseDir, relPath);
+  const cleanRel = relPath.replace(/^\/+/, "");
+  const filePath = path.join(baseDir, cleanRel);
   if (!filePath.startsWith(baseDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     return false;
   }
@@ -34,11 +38,12 @@ function serveStatic(res, baseDir, relPath) {
 const proxyHtml = `<!DOCTYPE html>
 <html>
 <head>
+  <meta charset="UTF-8" />
   <script src="/baremux/index.js"></script>
   <script src="/uv/uv.bundle.js"></script>
   <script src="/uv/uv.config.js"></script>
 </head>
-<body style="margin:0;overflow:hidden;">
+<body style="margin:0;overflow:hidden;background:#1a1a2e;">
   <iframe id="f" style="width:100vw;height:100vh;border:none;"></iframe>
   <script>
     (async () => {
@@ -48,6 +53,12 @@ const proxyHtml = `<!DOCTYPE html>
       await conn.setTransport("/baremod/index.mjs", [location.origin + "/bare/"]);
       document.getElementById("f").src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
     })();
+
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "RUN_BM") {
+        document.getElementById("f").contentWindow.eval(e.data.code);
+      }
+    });
   </script>
 </body>
 </html>`;
