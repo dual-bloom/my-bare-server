@@ -65,8 +65,15 @@ const proxyHtml = `<!DOCTYPE html>
         if (typeof __uv$config === "undefined") throw new Error("UV config failed to load (/uv/uv.config.js)");
 
         log("Registering Service Worker...");
-        await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
-        await navigator.serviceWorker.ready;
+        const reg = await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
+        const sw = reg.installing || reg.waiting;
+        if (sw && sw.state !== "activated") {
+          await new Promise((resolve) => {
+            sw.addEventListener("statechange", () => {
+              if (sw.state === "activated") resolve();
+            });
+          });
+        }
 
         log("Connecting BareMux transport...");
         const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
