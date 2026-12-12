@@ -138,10 +138,21 @@ const proxyHtml = `<!DOCTYPE html>
           [location.origin + "/bare/"]
         );
 
-        log("Loading target...");
+        log("Loading Blooket...");
         const frame = document.getElementById("f");
-        frame.onload = () => { document.getElementById("log").style.display = "none"; };
-        // Change "https://api.ipify.org" to "https://play.blooket.com" once your proxy IP is verified
+        frame.onload = () => {
+          document.getElementById("log").style.display = "none";
+          try {
+            const doc = frame.contentDocument;
+            doc.querySelectorAll("link[integrity], script[integrity]").forEach((el) => {
+              el.removeAttribute("integrity");
+              if (el.tagName === "LINK") {
+                const clone = el.cloneNode(true);
+                el.replaceWith(clone);
+              }
+            });
+          } catch (e) {}
+        };
         frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
       } catch (err) {
         log("Error: " + err.message);
@@ -180,7 +191,21 @@ self.__uv$config = {
 
 server.on("request", (req, res) => {
   if (req.url === "/bare") req.url = "/bare/";
-  if (bare.shouldRoute(req)) return bare.routeRequest(req, res);
+  if (bare.shouldRoute(req)) {
+    const origWriteHead = res.writeHead;
+    res.writeHead = function (statusCode, statusMessage, headers) {
+      const hdrs = typeof statusMessage === "object" ? statusMessage : headers;
+      if (hdrs) {
+        for (const key of Object.keys(hdrs)) {
+          if (key.toLowerCase().startsWith("content-security-policy")) {
+            delete hdrs[key];
+          }
+        }
+      }
+      return origWriteHead.apply(this, arguments);
+    };
+    return bare.routeRequest(req, res);
+  }
 
   const urlPath = req.url.split("?")[0];
   if (urlPath === "/proxy") {
