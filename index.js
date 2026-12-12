@@ -163,6 +163,52 @@ const proxyHtml = `<!DOCTYPE html>
 </body>
 </html>`;
 
+const swCode = [
+  'importScripts("/uv/uv.bundle.js");',
+  'importScripts("/uv/uv.config.js");',
+  'importScripts(__uv$config.sw || "/uv/uv.sw.js");',
+  'const uv = new UVServiceWorker();',
+  'let detectedChunkBase = null;',
+  'self.addEventListener("fetch", (e) => {',
+  '  const url = new URL(e.request.url);',
+  '  if (url.pathname.startsWith(__uv$config.prefix)) {',
+  '    const encoded = url.pathname.slice(__uv$config.prefix.length);',
+  '    if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {',
+  '      const cleanName = encoded.replace(/^\\/+/, "");',
+  '      const base = detectedChunkBase || "https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/";',
+  '      const fixedUrl = /^[a-z0-9-]+-frontend\\//i.test(cleanName) || cleanName.startsWith("_next/")',
+  '        ? "https://ac.blooket.com/" + cleanName',
+  '        : base + cleanName;',
+  '      const newReq = new Request(',
+  '        location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl),',
+  '        e.request',
+  '      );',
+  '      return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));',
+  '    }',
+  '    const decoded = __uv$config.decodeUrl(encoded);',
+  '    try {',
+  '      const target = new URL(decoded);',
+  '      const nextMatch = target.href.match(/^(https:\\/\\/ac\\.blooket\\.com\\/[^?#]+\\/_next\\/static\\/)/);',
+  '      if (nextMatch) {',
+  '        detectedChunkBase = nextMatch[1] + "chunks/";',
+  '      }',
+  '      const isStaticAsset = /\\.(js|css|json|wasm|png|jpg|jpeg|svg|gif|webp|woff2?|ttf|mp3|ogg|wav)$/i.test(target.pathname)',
+  '        || /^\\/[a-z0-9-]+-frontend\\//i.test(target.pathname)',
+  '        || target.pathname.startsWith("/_next/");',
+  '      if (target.hostname.endsWith(".blooket.com") && target.hostname !== "ac.blooket.com" && isStaticAsset) {',
+  '        target.hostname = "ac.blooket.com";',
+  '        const newReq = new Request(',
+  '          location.origin + __uv$config.prefix + __uv$config.encodeUrl(target.toString()),',
+  '          e.request',
+  '        );',
+  '        return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));',
+  '      }',
+  '    } catch (err) {}',
+  '  }',
+  '  e.respondWith(uv.route(e) ? uv.fetch(e) : fetch(e.request));',
+  '});'
+].join("\n");
+
 const uvConfig = `
 self.__uv$config = {
   prefix: "/uv/service/",
@@ -199,7 +245,7 @@ server.on("request", (req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
     return res.end(proxyHtml);
   }
-if (urlPath === "/sw.js") {
+  if (urlPath === "/sw.js") {
     res.writeHead(200, {
       "Content-Type": "application/javascript",
       "Service-Worker-Allowed": "/",
@@ -214,18 +260,6 @@ if (urlPath === "/sw.js") {
   if (urlPath.startsWith("/uv/") && serveStatic(res, uvPath, urlPath.slice(4))) return;
   if (urlPath.startsWith("/baremux/") && serveStatic(res, baremuxPath, urlPath.slice(9))) return;
   if (urlPath.startsWith("/baremod/") && serveStatic(res, bareModulePath, urlPath.slice(9))) return;
-
-  if (urlPath.startsWith("/play-frontend/") || urlPath.startsWith("/_next/")) {
-    const targetUrl = "https://ac.blooket.com" + req.url;
-    https.get(targetUrl, { headers: { "User-Agent": req.headers["user-agent"] || "Mozilla/5.0" } }, (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
-      proxyRes.pipe(res);
-    }).on("error", () => {
-      res.writeHead(502);
-      res.end();
-    });
-    return;
-  }
 
   if (urlPath === "/") {
     res.writeHead(200, { "Content-Type": "text/plain" });
