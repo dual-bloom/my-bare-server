@@ -6,14 +6,34 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 
+const require = createRequire(import.meta.url);
+
+function findDistDir(pkgName) {
+  let dir = path.dirname(require.resolve(pkgName));
+  while (dir !== path.dirname(dir)) {
+    if (path.basename(dir) === "dist") return dir;
+    if (fs.existsSync(path.join(dir, "dist"))) return path.join(dir, "dist");
+    dir = path.dirname(dir);
+  }
+  return path.dirname(require.resolve(pkgName));
+}
+
+const baremuxPath = findDistDir("@mercuryworkshop/bare-mux");
+const bareModulePath = findDistDir("@mercuryworkshop/bare-as-module3");
+
 const rawProxy = (process.env.UPSTREAM_PROXY || "").trim();
 if (rawProxy) {
-  const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
-  setGlobalDispatcher(new ProxyAgent(formatted));
-  console.log("Global ProxyAgent configured.");
+  try {
+    const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
+    setGlobalDispatcher(new ProxyAgent(formatted));
+    console.log("Global ProxyAgent configured.");
+  } catch (err) {
+    console.error("Invalid UPSTREAM_PROXY format:", err.message);
+  }
 }
 
 const bare = createBareServer("/bare/");
+const server = http.createServer();
 
 const mimeTypes = {
   ".html": "text/html",
