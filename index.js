@@ -20,16 +20,35 @@ function findDistDir(pkgName) {
 }
 
 const baremuxPath = findDistDir("@mercuryworkshop/bare-mux");
-const bareModulePath = findDistDir("@mercuryworkshop/bare-as-module3");
-
 const rawProxy = (process.env.UPSTREAM_PROXY || "").trim();
 if (rawProxy) {
   try {
     const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
-    const agent = new HttpsProxyAgent(formatted);
-    http.globalAgent = agent;
-    https.globalAgent = agent;
-    console.log("Global HTTP/HTTPS ProxyAgent active.");
+    const proxyAgent = new HttpsProxyAgent(formatted);
+
+    const origHttpRequest = http.request;
+    http.request = function (url, options, cb) {
+      if (typeof url === "string" || url instanceof URL) {
+        if (typeof options === "function") { cb = options; options = {}; }
+        options = { ...options, agent: proxyAgent };
+        return origHttpRequest.call(this, url, options, cb);
+      }
+      url = { ...url, agent: proxyAgent };
+      return origHttpRequest.call(this, url, options);
+    };
+
+    const origHttpsRequest = https.request;
+    https.request = function (url, options, cb) {
+      if (typeof url === "string" || url instanceof URL) {
+        if (typeof options === "function") { cb = options; options = {}; }
+        options = { ...options, agent: proxyAgent };
+        return origHttpsRequest.call(this, url, options, cb);
+      }
+      url = { ...url, agent: proxyAgent };
+      return origHttpsRequest.call(this, url, options);
+    };
+
+    console.log("Intercepted http.request & https.request with ProxyAgent.");
   } catch (err) {
     console.error("Invalid UPSTREAM_PROXY format:", err.message);
   }
