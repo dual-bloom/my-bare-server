@@ -162,7 +162,7 @@ importScripts("/uv/uv.config.js");
 importScripts(__uv$config.sw || "/uv/uv.sw.js");
 const uv = new UVServiceWorker();
 
-let detectedChunkBase = "https://ac.blooket.com/play/frontend/";
+let detectedChunkBase = null;
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
@@ -172,7 +172,11 @@ self.addEventListener("fetch", (e) => {
     // 1. Catch unencoded leaked chunk filenames (e.g., /uv/service/blooketFrontendComponentsGame-DGXVRJuE.js)
     if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {
       const cleanName = encoded.replace(/^\\/+/, "");
-      const fixedUrl = detectedChunkBase + cleanName;
+      const base = detectedChunkBase || "https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/";
+      const fixedUrl = cleanName.startsWith("play-frontend/") || cleanName.startsWith("_next/")
+        ? "https://ac.blooket.com/" + cleanName
+        : base + cleanName;
+
       const newReq = new Request(
         location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl),
         e.request
@@ -180,17 +184,17 @@ self.addEventListener("fetch", (e) => {
       return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
     }
 
-    // 2. Capture the exact /_next/static/chunks/ base path & rewrite play.blooket.com static assets
+    // 2. Capture the exact /_next/static/ base path & rewrite play.blooket.com static assets
     const decoded = __uv$config.decodeUrl(encoded);
     try {
       const target = new URL(decoded);
-      const chunkMatch = target.href.match(/^(https:\\/\\/ac\\.blooket\\.com\\/[^?#]+\\/_next\\/static\\/chunks\\/)/);
-      if (chunkMatch) {
-        detectedChunkBase = chunkMatch[1];
+      const nextMatch = target.href.match(/^(https:\\/\\/ac\\.blooket\\.com\\/[^?#]+\\/_next\\/static\\/)/);
+      if (nextMatch) {
+        detectedChunkBase = nextMatch[1] + "chunks/";
       }
 
       const isStaticAsset = /\\.(js|css|json|wasm|png|jpg|jpeg|svg|gif|webp|woff2?|ttf|mp3|ogg|wav)$/i.test(target.pathname)
-        || target.pathname.startsWith("/play/frontend/")
+        || target.pathname.startsWith("/play-frontend/")
         || target.pathname.startsWith("/_next/");
 
       if (target.hostname === "play.blooket.com" && isStaticAsset) {
@@ -243,8 +247,12 @@ server.on("request", (req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
     return res.end(proxyHtml);
   }
-  if (urlPath === "/sw.js") {
-    res.writeHead(200, { "Content-Type": "application/javascript", "Service-Worker-Allowed": "/" });
+if (urlPath === "/sw.js") {
+    res.writeHead(200, {
+      "Content-Type": "application/javascript",
+      "Service-Worker-Allowed": "/",
+      "Cache-Control": "no-store, no-cache, must-revalidate"
+    });
     return res.end(swCode);
   }
   if (urlPath === "/uv/uv.config.js") {
