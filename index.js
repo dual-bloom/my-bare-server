@@ -167,11 +167,21 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.startsWith(__uv$config.prefix)) {
     const encoded = url.pathname.slice(__uv$config.prefix.length);
     const decoded = __uv$config.decodeUrl(encoded);
-    if (decoded.startsWith("https://play.blooket.com/play-frontend/") || decoded.startsWith("https://play.blooket.com/_next/")) {
-      const fixedUrl = decoded.replace("https://play.blooket.com/", "https://ac.blooket.com/");
-      const newReq = new Request(location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl), e.request);
-      return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
-    }
+    try {
+      const target = new URL(decoded);
+      const isStaticAsset = /\\.(js|css|json|wasm|png|jpg|jpeg|svg|gif|webp|woff2?|ttf|mp3|ogg|wav)$/i.test(target.pathname)
+        || target.pathname.startsWith("/play-frontend/")
+        || target.pathname.startsWith("/_next/");
+
+      if (target.hostname === "play.blooket.com" && isStaticAsset) {
+        target.hostname = "ac.blooket.com";
+        const newReq = new Request(
+          location.origin + __uv$config.prefix + __uv$config.encodeUrl(target.toString()),
+          e.request
+        );
+        return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
+      }
+    } catch (err) {}
   }
   e.respondWith(uv.route(e) ? uv.fetch(e) : fetch(e.request));
 });
