@@ -170,9 +170,22 @@ self.addEventListener("fetch", (e) => {
     // 1. Catch unencoded leaked filenames (e.g., /uv/service/blooketFrontendComponentsGame-....js)
     if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {
       const cleanName = encoded.replace(/^\\/+/, "");
+      let baseChunkUrl = "https://ac.blooket.com/";
+      try {
+        if (e.request.referrer) {
+          const refUrl = new URL(e.request.referrer);
+          if (refUrl.pathname.startsWith(__uv$config.prefix)) {
+            const decodedRef = __uv$config.decodeUrl(refUrl.pathname.slice(__uv$config.prefix.length));
+            const match = decodedRef.match(/^(https:\\/\\/ac\\.blooket\\.com\\/play-frontend\\/[^/]+\\/_next\\/static\\/chunks\\/)/);
+            if (match) baseChunkUrl = match[1];
+          }
+        }
+      } catch (err) {}
+
       const fixedUrl = cleanName.startsWith("play-frontend/") || cleanName.startsWith("_next/")
         ? "https://ac.blooket.com/" + cleanName
-        : "https://ac.blooket.com/play-frontend/bfalaca_/_next/static/chunks/" + cleanName;
+        : baseChunkUrl + cleanName;
+
       const newReq = new Request(
         location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl),
         e.request
