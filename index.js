@@ -142,7 +142,7 @@ const proxyHtml = `<!DOCTYPE html>
         const frame = document.getElementById("f");
         frame.onload = () => { document.getElementById("log").style.display = "none"; };
         // Change "https://api.ipify.org" to "https://play.blooket.com" once your proxy IP is verified
-        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://api.ipify.org");
+        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
       } catch (err) {
         log("Error: " + err.message);
       }
