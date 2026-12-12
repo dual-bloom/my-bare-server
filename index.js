@@ -162,30 +162,17 @@ importScripts("/uv/uv.config.js");
 importScripts(__uv$config.sw || "/uv/uv.sw.js");
 const uv = new UVServiceWorker();
 
+let detectedChunkBase = "https://ac.blooket.com/play/frontend/";
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.pathname.startsWith(__uv$config.prefix)) {
     const encoded = url.pathname.slice(__uv$config.prefix.length);
 
-    // 1. Catch unencoded leaked filenames (e.g., /uv/service/blooketFrontendComponentsGame-....js)
+    // 1. Catch unencoded leaked chunk filenames (e.g., /uv/service/blooketFrontendComponentsGame-DGXVRJuE.js)
     if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {
       const cleanName = encoded.replace(/^\\/+/, "");
-      let baseChunkUrl = "https://ac.blooket.com/";
-      try {
-        if (e.request.referrer) {
-          const refUrl = new URL(e.request.referrer);
-          if (refUrl.pathname.startsWith(__uv$config.prefix)) {
-            const decodedRef = __uv$config.decodeUrl(refUrl.pathname.slice(__uv$config.prefix.length));
-            const match = decodedRef.match(/^(https:\\/\\/ac\\.blooket\\.com\\/play-frontend\\/[^/]+\\/_next\\/static\\/chunks\\/)/);
-            if (match) baseChunkUrl = match[1];
-          }
-        }
-      } catch (err) {}
-
-      const fixedUrl = cleanName.startsWith("play-frontend/") || cleanName.startsWith("_next/")
-        ? "https://ac.blooket.com/" + cleanName
-        : baseChunkUrl + cleanName;
-
+      const fixedUrl = detectedChunkBase + cleanName;
       const newReq = new Request(
         location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl),
         e.request
@@ -193,12 +180,17 @@ self.addEventListener("fetch", (e) => {
       return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
     }
 
-    // 2. Rewrite encoded play.blooket.com static asset requests to ac.blooket.com
+    // 2. Capture the exact /_next/static/chunks/ base path & rewrite play.blooket.com static assets
     const decoded = __uv$config.decodeUrl(encoded);
     try {
       const target = new URL(decoded);
+      const chunkMatch = target.href.match(/^(https:\\/\\/ac\\.blooket\\.com\\/[^?#]+\\/_next\\/static\\/chunks\\/)/);
+      if (chunkMatch) {
+        detectedChunkBase = chunkMatch[1];
+      }
+
       const isStaticAsset = /\\.(js|css|json|wasm|png|jpg|jpeg|svg|gif|webp|woff2?|ttf|mp3|ogg|wav)$/i.test(target.pathname)
-        || target.pathname.startsWith("/play-frontend/")
+        || target.pathname.startsWith("/play/frontend/")
         || target.pathname.startsWith("/_next/");
 
       if (target.hostname === "play.blooket.com" && isStaticAsset) {
