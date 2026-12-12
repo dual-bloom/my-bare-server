@@ -20,31 +20,53 @@ function findDistDir(pkgName) {
 }
 
 const baremuxPath = findDistDir("@mercuryworkshop/bare-mux");
+const bareModulePath = findDistDir("@mercuryworkshop/bare-as-module3");
+
 const rawProxy = (process.env.UPSTREAM_PROXY || "").trim();
 if (rawProxy) {
   try {
     const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
     const proxyAgent = new HttpsProxyAgent(formatted);
 
+    const shouldProxy = (target) => {
+      try {
+        const host =
+          typeof target === "string"
+            ? new URL(target).hostname
+            : target instanceof URL
+              ? target.hostname
+              : target.hostname || target.host || "";
+        return host && host !== "localhost" && host !== "127.0.0.1";
+      } catch {
+        return true;
+      }
+    };
+
     const origHttpRequest = http.request;
     http.request = function (url, options, cb) {
       if (typeof url === "string" || url instanceof URL) {
-        if (typeof options === "function") { cb = options; options = {}; }
-        options = { ...options, agent: proxyAgent };
+        if (typeof options === "function") {
+          cb = options;
+          options = {};
+        }
+        if (shouldProxy(url)) options = { ...options, agent: proxyAgent };
         return origHttpRequest.call(this, url, options, cb);
       }
-      url = { ...url, agent: proxyAgent };
+      if (shouldProxy(url)) url = { ...url, agent: proxyAgent };
       return origHttpRequest.call(this, url, options);
     };
 
     const origHttpsRequest = https.request;
     https.request = function (url, options, cb) {
       if (typeof url === "string" || url instanceof URL) {
-        if (typeof options === "function") { cb = options; options = {}; }
-        options = { ...options, agent: proxyAgent };
+        if (typeof options === "function") {
+          cb = options;
+          options = {};
+        }
+        if (shouldProxy(url)) options = { ...options, agent: proxyAgent };
         return origHttpsRequest.call(this, url, options, cb);
       }
-      url = { ...url, agent: proxyAgent };
+      if (shouldProxy(url)) url = { ...url, agent: proxyAgent };
       return origHttpsRequest.call(this, url, options);
     };
 
@@ -90,7 +112,7 @@ const proxyHtml = `<!DOCTYPE html>
 </head>
 <body style="margin:0;overflow:hidden;background:#1a1a2e;color:#fff;font-family:sans-serif;">
   <div id="log" style="position:fixed;top:12px;left:12px;z-index:99;background:rgba(0,0,0,0.7);padding:8px 12px;border-radius:6px;font-size:13px;">Starting proxy...</div>
-  <iframe id="f" style="width:100vw;height:100vh;border:none;"></iframe>
+  <iframe id="f" style="width:100vw;height:100vh;border:none;background:#fff;"></iframe>
   <script>
     const log = (msg) => { document.getElementById("log").textContent = msg; };
     (async () => {
@@ -111,11 +133,15 @@ const proxyHtml = `<!DOCTYPE html>
 
         log("Connecting BareMux transport...");
         const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
-        await conn.setTransport("/baremod/index.mjs", [location.origin + "/bare/"]);
+        await conn.setTransport(
+          "https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-as-module3@2.2.5/dist/index.mjs",
+          [location.origin + "/bare/"]
+        );
 
-        log("Loading Blooket...");
+        log("Loading target...");
         const frame = document.getElementById("f");
         frame.onload = () => { document.getElementById("log").style.display = "none"; };
+        // Change "https://api.ipify.org" to "https://play.blooket.com" once your proxy IP is verified
         frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://api.ipify.org");
       } catch (err) {
         log("Error: " + err.message);
