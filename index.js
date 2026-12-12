@@ -161,7 +161,20 @@ importScripts("/uv/uv.bundle.js");
 importScripts("/uv/uv.config.js");
 importScripts(__uv$config.sw || "/uv/uv.sw.js");
 const uv = new UVServiceWorker();
-self.addEventListener("fetch", (e) => e.respondWith(uv.route(e) ? uv.fetch(e) : fetch(e.request)));
+
+self.addEventListener("fetch", (e) => {
+  const url = new URL(e.request.url);
+  if (url.pathname.startsWith(__uv$config.prefix)) {
+    const encoded = url.pathname.slice(__uv$config.prefix.length);
+    const decoded = __uv$config.decodeUrl(encoded);
+    if (decoded.startsWith("https://play.blooket.com/play-frontend/") || decoded.startsWith("https://play.blooket.com/_next/")) {
+      const fixedUrl = decoded.replace("https://play.blooket.com/", "https://ac.blooket.com/");
+      const newReq = new Request(location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl), e.request);
+      return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
+    }
+  }
+  e.respondWith(uv.route(e) ? uv.fetch(e) : fetch(e.request));
+});
 `;
 
 const uvConfig = `
