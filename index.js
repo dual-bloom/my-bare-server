@@ -166,6 +166,21 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.pathname.startsWith(__uv$config.prefix)) {
     const encoded = url.pathname.slice(__uv$config.prefix.length);
+
+    // 1. Catch unencoded leaked filenames (e.g., /uv/service/blooketFrontendComponentsGame-....js)
+    if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {
+      const cleanName = encoded.replace(/^\\/+/, "");
+      const fixedUrl = cleanName.startsWith("play-frontend/") || cleanName.startsWith("_next/")
+        ? "https://ac.blooket.com/" + cleanName
+        : "https://ac.blooket.com/play-frontend/bfalaca_/_next/static/chunks/" + cleanName;
+      const newReq = new Request(
+        location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl),
+        e.request
+      );
+      return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
+    }
+
+    // 2. Rewrite encoded play.blooket.com static asset requests to ac.blooket.com
     const decoded = __uv$config.decodeUrl(encoded);
     try {
       const target = new URL(decoded);
