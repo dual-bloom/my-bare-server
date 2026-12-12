@@ -1,8 +1,9 @@
 import { createBareServer } from "@tomphttp/bare-server-node";
 import { uvPath } from "@titaniumnetwork-dev/ultraviolet";
-import { ProxyAgent, setGlobalDispatcher } from "undici";
+import { HttpsProxyAgent } from "https-proxy-agent";
 import { createRequire } from "node:module";
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -25,8 +26,10 @@ const rawProxy = (process.env.UPSTREAM_PROXY || "").trim();
 if (rawProxy) {
   try {
     const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
-    setGlobalDispatcher(new ProxyAgent(formatted));
-    console.log("Global ProxyAgent configured.");
+    const agent = new HttpsProxyAgent(formatted);
+    http.globalAgent = agent;
+    https.globalAgent = agent;
+    console.log("Global HTTP/HTTPS ProxyAgent active.");
   } catch (err) {
     console.error("Invalid UPSTREAM_PROXY format:", err.message);
   }
