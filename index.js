@@ -140,19 +140,7 @@ const proxyHtml = `<!DOCTYPE html>
 
         log("Loading Blooket...");
         const frame = document.getElementById("f");
-        frame.onload = () => {
-          document.getElementById("log").style.display = "none";
-          try {
-            const doc = frame.contentDocument;
-            doc.querySelectorAll("link[integrity], script[integrity]").forEach((el) => {
-              el.removeAttribute("integrity");
-              if (el.tagName === "LINK") {
-                const clone = el.cloneNode(true);
-                el.replaceWith(clone);
-              }
-            });
-          } catch (e) {}
-        };
+        frame.onload = () => { document.getElementById("log").style.display = "none"; };
         frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
       } catch (err) {
         log("Error: " + err.message);
@@ -224,8 +212,26 @@ server.on("request", (req, res) => {
   if (urlPath.startsWith("/baremux/") && serveStatic(res, baremuxPath, urlPath.slice(9))) return;
   if (urlPath.startsWith("/baremod/") && serveStatic(res, bareModulePath, urlPath.slice(9))) return;
 
-  res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("Bare Server is running.");
+  // Forward any leaked Next.js / Blooket static asset paths directly to ac.blooket.com
+  if (urlPath.startsWith("/play-frontend/") || urlPath.startsWith("/_next/")) {
+    const targetUrl = "https://ac.blooket.com" + req.url;
+    https.get(targetUrl, { headers: { "User-Agent": req.headers["user-agent"] || "Mozilla/5.0" } }, (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+      proxyRes.pipe(res);
+    }).on("error", () => {
+      res.writeHead(502);
+      res.end();
+    });
+    return;
+  }
+
+  if (urlPath === "/") {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    return res.end("Bare Server is running.");
+  }
+
+  res.writeHead(404, { "Content-Type": "text/plain" });
+  res.end("Not Found");
 });
 
 server.on("upgrade", (req, socket, head) => {
