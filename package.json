@@ -10,6 +10,6 @@
     "@titaniumnetwork-dev/ultraviolet": "3.2.7",
     "@mercuryworkshop/bare-mux": "2.1.6",
     "@mercuryworkshop/bare-as-module3": "2.2.5",
-    "undici": "6.21.0"
+    "https-proxy-agent": "7.0.5"
   }
 }
