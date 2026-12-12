@@ -21,13 +21,23 @@ function findDistDir(pkgName) {
 const baremuxPath = findDistDir("@mercuryworkshop/bare-mux");
 const bareModulePath = findDistDir("@mercuryworkshop/bare-as-module3");
 
-const proxyUrl = process.env.UPSTREAM_PROXY;
-const agent = proxyUrl ? new HttpsProxyAgent(proxyUrl) : undefined;
+let agent;
+const rawProxy = (process.env.UPSTREAM_PROXY || "").trim();
+if (rawProxy) {
+  const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
+  agent = new HttpsProxyAgent(formatted);
+}
 
-const bare = createBareServer("/bare/", {
-  httpAgent: agent,
-  httpsAgent: agent
-});
+const bare = createBareServer("/bare/", agent ? { httpAgent: agent, httpsAgent: agent } : {});
+const server = http.createServer();
+
+const mimeTypes = {
+  ".html": "text/html",
+  ".js": "application/javascript",
+  ".mjs": "application/javascript",
+  ".css": "text/css",
+  ".json": "application/json"
+};
 
 function serveStatic(res, baseDir, relPath) {
   const cleanRel = relPath.replace(/^\/+/, "");
