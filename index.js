@@ -6,8 +6,19 @@ import fs from "node:fs";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const baremuxPath = path.dirname(require.resolve("@mercuryworkshop/bare-mux"));
-const bareModulePath = path.dirname(require.resolve("@mercuryworkshop/bare-as-module3"));
+
+function findDistDir(pkgName) {
+  let dir = path.dirname(require.resolve(pkgName));
+  while (dir !== path.dirname(dir)) {
+    if (path.basename(dir) === "dist") return dir;
+    if (fs.existsSync(path.join(dir, "dist"))) return path.join(dir, "dist");
+    dir = path.dirname(dir);
+  }
+  return path.dirname(require.resolve(pkgName));
+}
+
+const baremuxPath = findDistDir("@mercuryworkshop/bare-mux");
+const bareModulePath = findDistDir("@mercuryworkshop/bare-as-module3");
 
 const bare = createBareServer("/bare/");
 const server = http.createServer();
@@ -43,15 +54,31 @@ const proxyHtml = `<!DOCTYPE html>
   <script src="/uv/uv.bundle.js"></script>
   <script src="/uv/uv.config.js"></script>
 </head>
-<body style="margin:0;overflow:hidden;background:#1a1a2e;">
+<body style="margin:0;overflow:hidden;background:#1a1a2e;color:#fff;font-family:sans-serif;">
+  <div id="log" style="position:fixed;top:12px;left:12px;z-index:99;background:rgba(0,0,0,0.7);padding:8px 12px;border-radius:6px;font-size:13px;">Starting proxy...</div>
   <iframe id="f" style="width:100vw;height:100vh;border:none;"></iframe>
   <script>
+    const log = (msg) => { document.getElementById("log").textContent = msg; };
     (async () => {
-      await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
-      await navigator.serviceWorker.ready;
-      const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
-      await conn.setTransport("/baremod/index.mjs", [location.origin + "/bare/"]);
-      document.getElementById("f").src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
+      try {
+        if (typeof BareMux === "undefined") throw new Error("BareMux failed to load (/baremux/index.js)");
+        if (typeof __uv$config === "undefined") throw new Error("UV config failed to load (/uv/uv.config.js)");
+
+        log("Registering Service Worker...");
+        await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
+        await navigator.serviceWorker.ready;
+
+        log("Connecting BareMux transport...");
+        const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
+        await conn.setTransport("/baremod/index.mjs", [location.origin + "/bare/"]);
+
+        log("Loading Blooket...");
+        const frame = document.getElementById("f");
+        frame.onload = () => { document.getElementById("log").style.display = "none"; };
+        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
+      } catch (err) {
+        log("Error: " + err.message);
+      }
     })();
 
     window.addEventListener("message", (e) => {
@@ -74,6 +101,7 @@ self.addEventListener("fetch", (e) => e.respondWith(uv.route(e) ? uv.fetch(e) : 
 const uvConfig = `
 self.__uv$config = {
   prefix: "/uv/service/",
+  bare: "/bare/",
   encodeUrl: Ultraviolet.codec.xor.encode,
   decodeUrl: Ultraviolet.codec.xor.decode,
   handler: "/uv/uv.handler.js",
