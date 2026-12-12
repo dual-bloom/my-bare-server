@@ -225,7 +225,6 @@ server.on("request", (req, res) => {
   if (urlPath.startsWith("/baremux/") && serveStatic(res, baremuxPath, urlPath.slice(9))) return;
   if (urlPath.startsWith("/baremod/") && serveStatic(res, bareModulePath, urlPath.slice(9))) return;
 
-  // Forward any leaked Next.js / Blooket static asset paths directly to ac.blooket.com
   if (urlPath.startsWith("/play-frontend/") || urlPath.startsWith("/_next/")) {
     const targetUrl = "https://ac.blooket.com" + req.url;
     https.get(targetUrl, { headers: { "User-Agent": req.headers["user-agent"] || "Mozilla/5.0" } }, (proxyRes) => {
