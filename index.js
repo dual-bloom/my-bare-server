@@ -97,7 +97,7 @@ const proxyHtml = `<!DOCTYPE html>
         log("Loading Blooket...");
         const frame = document.getElementById("f");
         frame.onload = () => { document.getElementById("log").style.display = "none"; };
-        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
+        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://api.ipify.org");
       } catch (err) {
         log("Error: " + err.message);
       }
