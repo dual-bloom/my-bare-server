@@ -3,7 +3,6 @@ import { uvPath } from "@titaniumnetwork-dev/ultraviolet";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { createRequire } from "node:module";
 import http from "node:http";
-import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -28,7 +27,12 @@ if (rawProxy) {
     const formatted = rawProxy.startsWith("http") ? rawProxy : `http://${rawProxy}`;
     const proxyAgent = new HttpsProxyAgent(formatted);
 
-    const shouldProxy = (target) => {
+    const shouldProxy = (target, options) => {
+      // Do not force HTTP proxy agent onto raw WebSocket upgrade sockets
+      const headers = (options && options.headers) || (target && target.headers) || {};
+      const upgrade = headers.Upgrade || headers.upgrade || "";
+      if (String(upgrade).toLowerCase() === "websocket") return false;
+
       try {
         const host =
           typeof target === "string"
@@ -49,10 +53,10 @@ if (rawProxy) {
           cb = options;
           options = {};
         }
-        if (shouldProxy(url)) options = { ...options, agent: proxyAgent };
+        if (shouldProxy(url, options)) options = { ...options, agent: proxyAgent };
         return origHttpRequest.call(this, url, options, cb);
       }
-      if (shouldProxy(url)) url = { ...url, agent: proxyAgent };
+      if (shouldProxy(url, options)) url = { ...url, agent: proxyAgent };
       return origHttpRequest.call(this, url, options);
     };
 
@@ -63,14 +67,14 @@ if (rawProxy) {
           cb = options;
           options = {};
         }
-        if (shouldProxy(url)) options = { ...options, agent: proxyAgent };
+        if (shouldProxy(url, options)) options = { ...options, agent: proxyAgent };
         return origHttpsRequest.call(this, url, options, cb);
       }
-      if (shouldProxy(url)) url = { ...url, agent: proxyAgent };
+      if (shouldProxy(url, options)) url = { ...url, agent: proxyAgent };
       return origHttpsRequest.call(this, url, options);
     };
 
-    console.log("Intercepted http.request & https.request with ProxyAgent.");
+    console.log("ProxyAgent active for HTTP/HTTPS requests.");
   } catch (err) {
     console.error("Invalid UPSTREAM_PROXY format:", err.message);
   }
@@ -168,29 +172,33 @@ const swCode = [
   'importScripts("/uv/uv.config.js");',
   'importScripts(__uv$config.sw || "/uv/uv.sw.js");',
   'const uv = new UVServiceWorker();',
-  'let detectedChunkBase = null;',
+  'let chunkBases = new Set(["https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/"]);',
   'self.addEventListener("fetch", (e) => {',
   '  const url = new URL(e.request.url);',
   '  if (url.pathname.startsWith(__uv$config.prefix)) {',
   '    const encoded = url.pathname.slice(__uv$config.prefix.length);',
   '    if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {',
   '      const cleanName = encoded.replace(/^\\/+/, "");',
-  '      const base = detectedChunkBase || "https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/";',
-  '      const fixedUrl = /^[a-z0-9-]+-frontend\\//i.test(cleanName) || cleanName.startsWith("_next/")',
-  '        ? "https://ac.blooket.com/" + cleanName',
-  '        : base + cleanName;',
-  '      const newReq = new Request(',
-  '        location.origin + __uv$config.prefix + __uv$config.encodeUrl(fixedUrl),',
-  '        e.request',
-  '      );',
-  '      return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));',
+  '      const bases = Array.from(chunkBases).reverse();',
+  '      e.respondWith((async () => {',
+  '        for (const base of bases) {',
+  '          const candidate = /^[a-z0-9-]+-frontend\\//i.test(cleanName) || cleanName.startsWith("_next/")',
+  '            ? "https://ac.blooket.com/" + cleanName',
+  '            : base + cleanName;',
+  '          const req = new Request(location.origin + __uv$config.prefix + __uv$config.encodeUrl(candidate), e.request);',
+  '          const res = await uv.fetch({ request: req, waitUntil: e.waitUntil.bind(e) });',
+  '          if (res.ok) return res;',
+  '        }',
+  '        return new Response("Chunk not found", { status: 404 });',
+  '      })());',
+  '      return;',
   '    }',
   '    const decoded = __uv$config.decodeUrl(encoded);',
   '    try {',
   '      const target = new URL(decoded);',
   '      const nextMatch = target.href.match(/^(https:\\/\\/ac\\.blooket\\.com\\/[^?#]+\\/_next\\/static\\/)/);',
   '      if (nextMatch) {',
-  '        detectedChunkBase = nextMatch[1] + "chunks/";',
+  '        chunkBases.add(nextMatch[1] + "chunks/");',
   '      }',
   '      const isStaticAsset = /\\.(js|css|json|wasm|png|jpg|jpeg|svg|gif|webp|woff2?|ttf|mp3|ogg|wav)$/i.test(target.pathname)',
   '        || /^\\/[a-z0-9-]+-frontend\\//i.test(target.pathname)',
