@@ -1,5 +1,6 @@
 import { createBareServer } from "@tomphttp/bare-server-node";
 import { uvPath } from "@titaniumnetwork-dev/ultraviolet";
+import { HttpsProxyAgent } from "https-proxy-agent";
 import { createRequire } from "node:module";
 import http from "node:http";
 import fs from "node:fs";
@@ -20,16 +21,13 @@ function findDistDir(pkgName) {
 const baremuxPath = findDistDir("@mercuryworkshop/bare-mux");
 const bareModulePath = findDistDir("@mercuryworkshop/bare-as-module3");
 
-const bare = createBareServer("/bare/");
-const server = http.createServer();
+const proxyUrl = process.env.UPSTREAM_PROXY;
+const agent = proxyUrl ? new HttpsProxyAgent(proxyUrl) : undefined;
 
-const mimeTypes = {
-  ".html": "text/html",
-  ".js": "application/javascript",
-  ".mjs": "application/javascript",
-  ".css": "text/css",
-  ".json": "application/json"
-};
+const bare = createBareServer("/bare/", {
+  httpAgent: agent,
+  httpsAgent: agent
+});
 
 function serveStatic(res, baseDir, relPath) {
   const cleanRel = relPath.replace(/^\/+/, "");
