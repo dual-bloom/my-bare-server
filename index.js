@@ -110,18 +110,15 @@ const proxyHtml = `<!DOCTYPE html>
   <script src="/uv/uv.bundle.js"></script>
   <script src="/uv/uv.config.js"></script>
 </head>
-<body style="margin:0;overflow:hidden;background:#1a1a2e;color:#fff;font-family:sans-serif;">
-  <div id="log" style="position:fixed;top:12px;left:12px;z-index:99;background:rgba(0,0,0,0.7);padding:8px 12px;border-radius:6px;font-size:13px;">Starting proxy...</div>
-  <iframe id="f" style="width:100vw;height:100vh;border:none;background:#fff;"></iframe>
+<body style="margin:0;background:#1a1a2e;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
+  <div id="log" style="background:rgba(0,0,0,0.7);padding:12px 18px;border-radius:8px;font-size:14px;">Starting proxy...</div>
   <script>
     const log = (msg) => { document.getElementById("log").textContent = msg; };
     (async () => {
       try {
-        if (typeof BareMux === "undefined") throw new Error("BareMux failed to load (/baremux/index.js)");
-        if (typeof __uv$config === "undefined") throw new Error("UV config failed to load (/uv/uv.config.js)");
-
         log("Registering Service Worker...");
         const reg = await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
+        await reg.update();
         const sw = reg.installing || reg.waiting;
         if (sw && sw.state !== "activated") {
           await new Promise((resolve) => {
@@ -138,20 +135,12 @@ const proxyHtml = `<!DOCTYPE html>
           [location.origin + "/bare/"]
         );
 
-        log("Loading Blooket...");
-        const frame = document.getElementById("f");
-        frame.onload = () => { document.getElementById("log").style.display = "none"; };
-        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com");
+        log("Opening Blooket...");
+        location.replace(__uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com/play"));
       } catch (err) {
         log("Error: " + err.message);
       }
     })();
-
-    window.addEventListener("message", (e) => {
-      if (e.data && e.data.type === "RUN_BM") {
-        document.getElementById("f").contentWindow.eval(e.data.code);
-      }
-    });
   </script>
 </body>
 </html>`;
@@ -169,11 +158,11 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.startsWith(__uv$config.prefix)) {
     const encoded = url.pathname.slice(__uv$config.prefix.length);
 
-    // 1. Catch unencoded leaked chunk filenames (e.g., /uv/service/blooketFrontendComponentsGame-DGXVRJuE.js)
+    // 1. Catch unencoded leaked chunk filenames (e.g., /uv/service/blooketFrontendComponentsGame-....js)
     if (!encoded.startsWith("hvtrs") && !encoded.startsWith("hvtp")) {
       const cleanName = encoded.replace(/^\\/+/, "");
       const base = detectedChunkBase || "https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/";
-      const fixedUrl = cleanName.startsWith("play-frontend/") || cleanName.startsWith("_next/")
+      const fixedUrl = /^[a-z0-9-]+-frontend\\//i.test(cleanName) || cleanName.startsWith("_next/")
         ? "https://ac.blooket.com/" + cleanName
         : base + cleanName;
 
@@ -184,7 +173,7 @@ self.addEventListener("fetch", (e) => {
       return e.respondWith(uv.fetch({ request: newReq, waitUntil: e.waitUntil.bind(e) }));
     }
 
-    // 2. Capture the exact /_next/static/ base path & rewrite play.blooket.com static assets
+    // 2. Capture any *-frontend/<hash>/_next/static/ base path & rewrite *.blooket.com static assets to ac.blooket.com
     const decoded = __uv$config.decodeUrl(encoded);
     try {
       const target = new URL(decoded);
@@ -194,10 +183,10 @@ self.addEventListener("fetch", (e) => {
       }
 
       const isStaticAsset = /\\.(js|css|json|wasm|png|jpg|jpeg|svg|gif|webp|woff2?|ttf|mp3|ogg|wav)$/i.test(target.pathname)
-        || target.pathname.startsWith("/play-frontend/")
+        || /^\\/[a-z0-9-]+-frontend\\//i.test(target.pathname)
         || target.pathname.startsWith("/_next/");
 
-      if (target.hostname === "play.blooket.com" && isStaticAsset) {
+      if (target.hostname.endsWith(".blooket.com") && target.hostname !== "ac.blooket.com" && isStaticAsset) {
         target.hostname = "ac.blooket.com";
         const newReq = new Request(
           location.origin + __uv$config.prefix + __uv$config.encodeUrl(target.toString()),
