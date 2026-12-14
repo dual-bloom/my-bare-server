@@ -110,6 +110,7 @@ const proxyHtml = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="UTF-8" />
+  <title>Blooket</title>
   <script src="/baremux/index.js"></script>
   <script src="/uv/uv.bundle.js"></script>
   <script>
@@ -125,21 +126,39 @@ const proxyHtml = `<!DOCTYPE html>
     };
   </script>
   <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0ab6c2; }
     #f { position: fixed; inset: 0; width: 100vw; height: 100vh; border: none; display: block; background: #ffffff; z-index: 1; }
-    #log { position: fixed; top: 12px; left: 12px; z-index: 9999; background: rgba(0,0,0,0.8); color: #fff; padding: 8px 12px; border-radius: 6px; font-family: sans-serif; font-size: 13px; }
+    #log {
+      position: fixed; top: 12px; left: 12px; z-index: 9999;
+      background: rgba(15, 17, 26, 0.88); color: #fff;
+      padding: 8px 14px; border-radius: 8px;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px;
+    }
   </style>
 </head>
 <body>
   <div id="log">Starting proxy...</div>
   <iframe id="f" allow="autoplay; clipboard-read; clipboard-write; fullscreen"></iframe>
   <script>
-    const log = (msg) => { document.getElementById("log").textContent = msg; };
+    const log = (msg) => {
+      const el = document.getElementById("log");
+      if (el) {
+        el.style.display = "block";
+        el.textContent = msg;
+      }
+    };
+
+    // Keep Render server awake during a full game
+    setInterval(() => {
+      fetch("https://my-bare-server-au1s.onrender.com/").catch(() => {});
+    }, 240000);
+
     (async () => {
       try {
         if (typeof Ultraviolet === "undefined" || typeof BareMux === "undefined") {
-          throw new Error("Proxy scripts blocked by host anti-bot check. Refresh once.");
+          throw new Error("Proxy scripts blocked. Refresh once.");
         }
+
         log("Registering Service Worker...");
         const reg = await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
         await reg.update();
@@ -161,7 +180,10 @@ const proxyHtml = `<!DOCTYPE html>
 
         log("Loading Blooket...");
         const frame = document.getElementById("f");
-        frame.onload = () => { document.getElementById("log").style.display = "none"; };
+        frame.onload = () => {
+          const el = document.getElementById("log");
+          if (el) el.style.display = "none";
+        };
         frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com/play");
       } catch (err) {
         log("Error: " + err.message);
@@ -291,7 +313,6 @@ server.on("request", (req, res) => {
 
   const urlPath = req.url.split("?")[0];
 
-  // 1. Only route explicit /bare/ paths to Bare Server
   if (urlPath === "/bare" || urlPath.startsWith("/bare/")) {
     if (req.url === "/bare") req.url = "/bare/";
     const origWriteHead = res.writeHead;
@@ -309,7 +330,6 @@ server.on("request", (req, res) => {
     return bare.routeRequest(req, res);
   }
 
-  // 2. Serve /proxy and proxy assets
   if (urlPath === "/proxy") {
     res.writeHead(200, { "Content-Type": "text/html" });
     return res.end(proxyHtml);
