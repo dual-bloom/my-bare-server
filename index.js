@@ -337,3 +337,40 @@ server.on("upgrade", (req, socket, head) => {
 
 const port = process.env.PORT || 8080;
 server.listen(port, () => console.log("Server listening on " + port));
+
+function executeInFrame(rawCode) {
+      try {
+        const frame = document.getElementById("f");
+        const win = frame.contentWindow;
+        if (!win) {
+          alert("Game frame not ready yet.");
+          return;
+        }
+
+        let cleanCode = String(rawCode || "").trim();
+        if (/^javascript:/i.test(cleanCode)) {
+          cleanCode = cleanCode.replace(/^javascript:/i, "");
+          try { cleanCode = decodeURIComponent(cleanCode); } catch {}
+        }
+
+        // Run inside the proxied iframe's JS context
+        win.Function(cleanCode)();
+      } catch (err) {
+        alert("Script execution error: " + err.message);
+      }
+    }
+
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "RUN_BM") {
+        executeInFrame(e.data.code);
+      }
+    });
+
+    if ("BroadcastChannel" in window) {
+      const bc = new BroadcastChannel("flowy_exec");
+      bc.onmessage = (e) => {
+        if (e.data && e.data.type === "RUN_BM") {
+          executeInFrame(e.data.code);
+        }
+      };
+    }
