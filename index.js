@@ -128,29 +128,124 @@ const proxyHtml = `<!DOCTYPE html>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0ab6c2; }
     #f { position: fixed; inset: 0; width: 100vw; height: 100vh; border: none; display: block; background: #ffffff; z-index: 1; }
-    #log {
-      position: fixed; top: 12px; left: 12px; z-index: 9999;
-      background: rgba(15, 17, 26, 0.88); color: #fff;
-      padding: 8px 14px; border-radius: 8px;
-      font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 13px;
+    #logToggle {
+      position: fixed; bottom: 10px; left: 10px; z-index: 10000;
+      background: rgba(15, 17, 26, 0.85); color: #a5f3fc;
+      border: 1px solid #334155; padding: 5px 10px; border-radius: 6px;
+      font-family: monospace; font-size: 11px; cursor: pointer;
     }
+    #logDrawer {
+      position: fixed; bottom: 42px; left: 10px; width: 460px; max-width: calc(100vw - 20px);
+      height: 210px; z-index: 10000; display: none; flex-direction: column;
+      background: rgba(11, 13, 20, 0.94); color: #e2e8f0;
+      border: 1px solid #334155; border-radius: 8px;
+      font-family: monospace; font-size: 11px; overflow: hidden;
+    }
+    #logDrawerHeader {
+      padding: 6px 10px; background: #161925; border-bottom: 1px solid #262b3d;
+      display: flex; justify-content: space-between; align-items: center; font-weight: bold;
+    }
+    #logList { flex: 1; overflow-y: auto; padding: 8px; line-height: 1.4; }
+    .err { color: #f87171; }
+    .ok { color: #34d399; }
+    .warn { color: #fbbf24; }
   </style>
 </head>
 <body>
-  <div id="log">Starting proxy...</div>
+  <button id="logToggle" onclick="toggleDrawer()">Logs (0)</button>
+  <div id="logDrawer">
+    <div id="logDrawerHeader">
+      <span>Proxy &amp; Game Diagnostics</span>
+      <button onclick="document.getElementById('logList').innerHTML=''; count=0; updateBtn();" style="background:#262b3d;color:#fff;border:none;border-radius:4px;padding:2px 6px;cursor:pointer;">Clear</button>
+    </div>
+    <div id="logList"></div>
+  </div>
   <iframe id="f" allow="autoplay; clipboard-read; clipboard-write; fullscreen"></iframe>
+
   <script>
-    const log = (msg) => {
-      const el = document.getElementById("log");
-      if (el) {
-        el.style.display = "block";
-        el.textContent = msg;
+    const bc = "BroadcastChannel" in window ? new BroadcastChannel("flowy_exec") : null;
+    let count = 0;
+
+    function updateBtn() {
+      document.getElementById("logToggle").textContent = "Logs (" + count + ")";
+    }
+
+    function toggleDrawer() {
+      const d = document.getElementById("logDrawer");
+      d.style.display = d.style.display === "flex" ? "none" : "flex";
+    }
+
+    function log(msg, level = "info", source = "PROXY") {
+      count++;
+      updateBtn();
+      const list = document.getElementById("logList");
+      if (list) {
+        const div = document.createElement("div");
+        div.className = level === "error" ? "err" : level === "ok" ? "ok" : level === "warn" ? "warn" : "";
+        div.textContent = "[" + new Date().toLocaleTimeString() + "] [" + source + "] " + msg;
+        list.appendChild(div);
+        list.scrollTop = list.scrollHeight;
       }
-    };
+      const payload = { type: "FLOWY_LOG", source, message: msg, level };
+      if (bc) bc.postMessage(payload);
+      if (window.opener && !window.opener.closed) {
+        try { window.opener.postMessage(payload, "*"); } catch {}
+      }
+    }
+
+    window.addEventListener("error", (e) => {
+      log("Window Error: " + e.message, "error", "PROXY");
+    });
 
     setInterval(() => {
       fetch("https://my-bare-server-au1s.onrender.com/").catch(() => {});
     }, 240000);
+
+    function attachFrameHooks(frame) {
+      try {
+        const win = frame.contentWindow;
+        if (!win || win.__flowyHooked) return;
+        win.__flowyHooked = true;
+
+        let currentDecoded = "";
+        try {
+          const p = win.location.pathname;
+          if (p.startsWith(__uv$config.prefix)) {
+            currentDecoded = __uv$config.decodeUrl(p.slice(__uv$config.prefix.length));
+          }
+        } catch {}
+        log("Frame loaded: " + (currentDecoded || win.location.href), "ok", "FRAME");
+
+        win.addEventListener("error", (ev) => {
+          log("Game JS Error: " + ev.message, "error", "GAME");
+        });
+
+        win.addEventListener("unhandledrejection", (ev) => {
+          log("Promise Rejection: " + (ev.reason?.message || ev.reason), "error", "GAME");
+        });
+
+        const origFetch = win.fetch;
+        win.fetch = async function (...args) {
+          const urlStr = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
+          const method = (args[1]?.method || "GET").toUpperCase();
+          if (method !== "GET") {
+            log("Fetch " + method + " -> " + urlStr.slice(0, 110), "info", "NET");
+          }
+          try {
+            const res = await origFetch.apply(this, args);
+            if (!res.ok) {
+              log("Fetch HTTP " + res.status + " on " + urlStr.slice(0, 110), "warn", "NET");
+            }
+            return res;
+          } catch (err) {
+            log("Fetch FAILED (" + err.message + ") on " + urlStr.slice(0, 110), "error", "NET");
+            throw err;
+          }
+        };
+      } catch (err) {
+        log("Could not hook frame window: " + err.message, "warn", "PROXY");
+      }
+    }
 
     (async () => {
       try {
@@ -158,7 +253,7 @@ const proxyHtml = `<!DOCTYPE html>
           throw new Error("Proxy scripts blocked. Refresh once.");
         }
 
-        log("Registering Service Worker...");
+        log("Registering Service Worker (/sw.js?v=4)...", "info");
         const reg = await navigator.serviceWorker.register("/sw.js?v=4", { scope: __uv$config.prefix });
         await reg.update();
         const sw = reg.installing || reg.waiting;
@@ -169,25 +264,27 @@ const proxyHtml = `<!DOCTYPE html>
             });
           });
         }
+        log("Service Worker active.", "ok");
 
-        log("Connecting BareMux transport...");
+        log("Connecting BareMux transport...", "info");
         const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
         await conn.setTransport(
           "https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-as-module3@2.2.5/dist/index.mjs",
           ["https://my-bare-server-au1s.onrender.com/bare/"]
         );
+        log("BareMux connected to Render.", "ok");
 
-        log("Loading Blooket...");
         const frame = document.getElementById("f");
-        frame.onload = () => {
-          const el = document.getElementById("log");
-          if (el) el.style.display = "none";
-        };
+        frame.onload = () => attachFrameHooks(frame);
+
         if (!frame.src) {
-          frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com/play");
+          const target = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com/play");
+          log("Navigating iframe to play.blooket.com/play...", "info");
+          frame.src = target;
         }
       } catch (err) {
-        log("Error: " + err.message);
+        log("Boot Error: " + err.message, "error");
+        document.getElementById("logDrawer").style.display = "flex";
       }
     })();
 
@@ -196,7 +293,7 @@ const proxyHtml = `<!DOCTYPE html>
         const frame = document.getElementById("f");
         const win = frame.contentWindow;
         if (!win) {
-          alert("Game frame not ready yet.");
+          log("Script aborted: Game frame not ready.", "error", "EXEC");
           return;
         }
 
@@ -206,8 +303,11 @@ const proxyHtml = `<!DOCTYPE html>
           try { cleanCode = decodeURIComponent(cleanCode); } catch {}
         }
 
+        log("Executing script (" + cleanCode.length + " chars) in game frame...", "info", "EXEC");
         win.Function(cleanCode)();
+        log("Script executed cleanly.", "ok", "EXEC");
       } catch (err) {
+        log("Script execution error: " + err.message, "error", "EXEC");
         alert("Script execution error: " + err.message);
       }
     }
@@ -218,8 +318,7 @@ const proxyHtml = `<!DOCTYPE html>
       }
     });
 
-    if ("BroadcastChannel" in window) {
-      const bc = new BroadcastChannel("flowy_exec");
+    if (bc) {
       bc.onmessage = (e) => {
         if (e.data && e.data.type === "RUN_BM") {
           executeInFrame(e.data.code);
