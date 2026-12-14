@@ -3,6 +3,7 @@ import { uvPath } from "@titaniumnetwork-dev/ultraviolet";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { createRequire } from "node:module";
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 
