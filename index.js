@@ -115,7 +115,7 @@ const proxyHtml = `<!DOCTYPE html>
   <script>
     self.__uv$config = {
       prefix: "/uv/service/",
-      bare: "/bare/",
+      bare: "https://my-bare-server-au1s.onrender.com/bare/",
       encodeUrl: Ultraviolet.codec.xor.encode,
       decodeUrl: Ultraviolet.codec.xor.decode,
       handler: "/uv/uv.handler.js",
@@ -156,7 +156,7 @@ const proxyHtml = `<!DOCTYPE html>
         const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
         await conn.setTransport(
           "https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-as-module3@2.2.5/dist/index.mjs",
-          [location.origin + "/bare/"]
+          ["https://my-bare-server-au1s.onrender.com/bare/"]
         );
 
         log("Loading Blooket...");
@@ -211,7 +211,7 @@ const swCode = [
   'importScripts("https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js");',
   'self.__uv$config = {',
   '  prefix: "/uv/service/",',
-  '  bare: "/bare/",',
+  '  bare: "https://my-bare-server-au1s.onrender.com/bare/",',
   '  encodeUrl: Ultraviolet.codec.xor.encode,',
   '  decodeUrl: Ultraviolet.codec.xor.decode,',
   '  handler: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.handler.js",',
@@ -269,7 +269,7 @@ const swCode = [
 const uvConfig = `
 self.__uv$config = {
   prefix: "/uv/service/",
-  bare: "/bare/",
+  bare: "https://my-bare-server-au1s.onrender.com/bare/",
   encodeUrl: Ultraviolet.codec.xor.encode,
   decodeUrl: Ultraviolet.codec.xor.decode,
   handler: "/uv/uv.handler.js",
@@ -280,9 +280,36 @@ self.__uv$config = {
 `;
 
 server.on("request", (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD");
+  res.setHeader("Access-Control-Allow-Headers", "*");
+  res.setHeader("Access-Control-Expose-Headers", "*");
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    return res.end();
+  }
+
   const urlPath = req.url.split("?")[0];
 
-  // Serve UI & static proxy assets BEFORE bare.shouldRoute(req)
+  // 1. Only route explicit /bare/ paths to Bare Server
+  if (urlPath === "/bare" || urlPath.startsWith("/bare/")) {
+    if (req.url === "/bare") req.url = "/bare/";
+    const origWriteHead = res.writeHead;
+    res.writeHead = function (statusCode, statusMessage, headers) {
+      const hdrs = typeof statusMessage === "object" ? statusMessage : headers;
+      if (hdrs) {
+        for (const key of Object.keys(hdrs)) {
+          if (key.toLowerCase().startsWith("content-security-policy")) {
+            delete hdrs[key];
+          }
+        }
+      }
+      return origWriteHead.apply(this, arguments);
+    };
+    return bare.routeRequest(req, res);
+  }
+
+  // 2. Serve /proxy and proxy assets
   if (urlPath === "/proxy") {
     res.writeHead(200, { "Content-Type": "text/html" });
     return res.end(proxyHtml);
@@ -303,30 +330,13 @@ server.on("request", (req, res) => {
   if (urlPath.startsWith("/baremux/") && serveStatic(res, baremuxPath, urlPath.slice(9))) return;
   if (urlPath.startsWith("/baremod/") && serveStatic(res, bareModulePath, urlPath.slice(9))) return;
 
-  if (req.url === "/bare") req.url = "/bare/";
-  if (bare.shouldRoute(req)) {
-    const origWriteHead = res.writeHead;
-    res.writeHead = function (statusCode, statusMessage, headers) {
-      const hdrs = typeof statusMessage === "object" ? statusMessage : headers;
-      if (hdrs) {
-        for (const key of Object.keys(hdrs)) {
-          if (key.toLowerCase().startsWith("content-security-policy")) {
-            delete hdrs[key];
-          }
-        }
-      }
-      return origWriteHead.apply(this, arguments);
-    };
-    return bare.routeRequest(req, res);
-  }
-
   if (urlPath === "/") {
     res.writeHead(200, { "Content-Type": "text/plain" });
     return res.end("Bare Server is running.");
   }
 
   res.writeHead(404, { "Content-Type": "text/plain" });
-  res.end("Not Found");
+  res.end("Not Found (path: " + urlPath + ")");
 });
 
 server.on("upgrade", (req, socket, head) => {
