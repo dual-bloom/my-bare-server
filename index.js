@@ -280,24 +280,9 @@ self.__uv$config = {
 `;
 
 server.on("request", (req, res) => {
-  if (req.url === "/bare") req.url = "/bare/";
-  if (bare.shouldRoute(req)) {
-    const origWriteHead = res.writeHead;
-    res.writeHead = function (statusCode, statusMessage, headers) {
-      const hdrs = typeof statusMessage === "object" ? statusMessage : headers;
-      if (hdrs) {
-        for (const key of Object.keys(hdrs)) {
-          if (key.toLowerCase().startsWith("content-security-policy")) {
-            delete hdrs[key];
-          }
-        }
-      }
-      return origWriteHead.apply(this, arguments);
-    };
-    return bare.routeRequest(req, res);
-  }
-
   const urlPath = req.url.split("?")[0];
+
+  // Serve UI & static proxy assets BEFORE bare.shouldRoute(req)
   if (urlPath === "/proxy") {
     res.writeHead(200, { "Content-Type": "text/html" });
     return res.end(proxyHtml);
@@ -317,6 +302,23 @@ server.on("request", (req, res) => {
   if (urlPath.startsWith("/uv/") && serveStatic(res, uvPath, urlPath.slice(4))) return;
   if (urlPath.startsWith("/baremux/") && serveStatic(res, baremuxPath, urlPath.slice(9))) return;
   if (urlPath.startsWith("/baremod/") && serveStatic(res, bareModulePath, urlPath.slice(9))) return;
+
+  if (req.url === "/bare") req.url = "/bare/";
+  if (bare.shouldRoute(req)) {
+    const origWriteHead = res.writeHead;
+    res.writeHead = function (statusCode, statusMessage, headers) {
+      const hdrs = typeof statusMessage === "object" ? statusMessage : headers;
+      if (hdrs) {
+        for (const key of Object.keys(hdrs)) {
+          if (key.toLowerCase().startsWith("content-security-policy")) {
+            delete hdrs[key];
+          }
+        }
+      }
+      return origWriteHead.apply(this, arguments);
+    };
+    return bare.routeRequest(req, res);
+  }
 
   if (urlPath === "/") {
     res.writeHead(200, { "Content-Type": "text/plain" });
