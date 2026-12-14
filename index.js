@@ -183,9 +183,18 @@ const proxyHtml = `<!DOCTYPE html>
 </html>`;
 
 const swCode = [
-  'importScripts("/uv/uv.bundle.js");',
-  'importScripts("/uv/uv.config.js");',
-  'importScripts(__uv$config.sw || "/uv/uv.sw.js");',
+  'importScripts("https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js");',
+  'self.__uv$config = {',
+  '  prefix: "/uv/service/",',
+  '  bare: "/bare/",',
+  '  encodeUrl: Ultraviolet.codec.xor.encode,',
+  '  decodeUrl: Ultraviolet.codec.xor.decode,',
+  '  handler: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.handler.js",',
+  '  bundle: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js",',
+  '  config: "/uv/uv.config.js",',
+  '  sw: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.sw.js"',
+  '};',
+  'importScripts("https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.sw.js");',
   'const uv = new UVServiceWorker();',
   'let chunkBases = new Set(["https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/"]);',
   'self.addEventListener("fetch", (e) => {',
