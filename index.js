@@ -100,31 +100,28 @@ function serveStatic(res, baseDir, relPath) {
   const ext = path.extname(filePath);
   res.writeHead(200, {
     "Content-Type": mimeTypes[ext] || "application/octet-stream",
-    "Service-Worker-Allowed": "/",
-    "Access-Control-Allow-Origin": "*"
+    "Service-Worker-Allowed": "/"
   });
   fs.createReadStream(filePath).pipe(res);
   return true;
 }
 
-const RENDER_BARE = "https://my-bare-server-au1s.onrender.com/bare/";
-
 const proxyHtml = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="UTF-8" />
-  <script src="https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-mux@2.1.7/dist/index.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js"></script>
+  <script src="/baremux/index.js"></script>
+  <script src="/uv/uv.bundle.js"></script>
   <script>
     self.__uv$config = {
       prefix: "/uv/service/",
-      bare: "${RENDER_BARE}",
+      bare: "/bare/",
       encodeUrl: Ultraviolet.codec.xor.encode,
       decodeUrl: Ultraviolet.codec.xor.decode,
-      handler: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.handler.js",
-      bundle: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js",
+      handler: "/uv/uv.handler.js",
+      bundle: "/uv/uv.bundle.js",
       config: "/uv/uv.config.js",
-      sw: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.sw.js"
+      sw: "/uv/uv.sw.js"
     };
   </script>
   <style>
@@ -140,6 +137,9 @@ const proxyHtml = `<!DOCTYPE html>
     const log = (msg) => { document.getElementById("log").textContent = msg; };
     (async () => {
       try {
+        if (typeof Ultraviolet === "undefined" || typeof BareMux === "undefined") {
+          throw new Error("Proxy scripts blocked by host anti-bot check. Refresh once.");
+        }
         log("Registering Service Worker...");
         const reg = await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
         await reg.update();
@@ -153,14 +153,10 @@ const proxyHtml = `<!DOCTYPE html>
         }
 
         log("Connecting BareMux transport...");
-        const workerBlob = new Blob(
-          ['importScripts("https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-mux@2.1.7/dist/worker.js");'],
-          { type: "application/javascript" }
-        );
-        const conn = new BareMux.BareMuxConnection(URL.createObjectURL(workerBlob));
+        const conn = new BareMux.BareMuxConnection("/baremux/worker.js");
         await conn.setTransport(
           "https://cdn.jsdelivr.net/npm/@mercuryworkshop/bare-as-module3@2.2.5/dist/index.mjs",
-          ["${RENDER_BARE}"]
+          [location.origin + "/bare/"]
         );
 
         log("Loading Blooket...");
@@ -172,30 +168,41 @@ const proxyHtml = `<!DOCTYPE html>
       }
     })();
 
+    function executeInFrame(rawCode) {
+      try {
+        const frame = document.getElementById("f");
+        const win = frame.contentWindow;
+        if (!win) {
+          alert("Game frame not ready yet.");
+          return;
+        }
+
+        let cleanCode = String(rawCode || "").trim();
+        if (/^javascript:/i.test(cleanCode)) {
+          cleanCode = cleanCode.replace(/^javascript:/i, "");
+          try { cleanCode = decodeURIComponent(cleanCode); } catch {}
+        }
+
+        win.Function(cleanCode)();
+      } catch (err) {
+        alert("Script execution error: " + err.message);
+      }
+    }
+
     window.addEventListener("message", (e) => {
       if (e.data && e.data.type === "RUN_BM") {
-        try {
-          const frame = document.getElementById("f");
-          const win = frame.contentWindow;
-          const doc = frame.contentDocument || win.document;
-
-          // Strip leading "javascript:" if pasted from a bookmark URL
-          let cleanCode = String(e.data.code || "").trim();
-          if (/^javascript:/i.test(cleanCode)) {
-            cleanCode = cleanCode.replace(/^javascript:/i, "");
-            try { cleanCode = decodeURIComponent(cleanCode); } catch {}
-          }
-
-          // Inject a <script> element into the proxied Blooket document so UV rewrites its scope
-          const s = doc.createElement("script");
-          s.textContent = cleanCode;
-          (doc.body || doc.documentElement).appendChild(s);
-          s.remove();
-        } catch (err) {
-          alert("Bookmarklet error: " + err.message);
-        }
+        executeInFrame(e.data.code);
       }
     });
+
+    if ("BroadcastChannel" in window) {
+      const bc = new BroadcastChannel("flowy_exec");
+      bc.onmessage = (e) => {
+        if (e.data && e.data.type === "RUN_BM") {
+          executeInFrame(e.data.code);
+        }
+      };
+    }
   </script>
 </body>
 </html>`;
@@ -204,7 +211,7 @@ const swCode = [
   'importScripts("https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js");',
   'self.__uv$config = {',
   '  prefix: "/uv/service/",',
-  '  bare: "' + RENDER_BARE + '",',
+  '  bare: "/bare/",',
   '  encodeUrl: Ultraviolet.codec.xor.encode,',
   '  decodeUrl: Ultraviolet.codec.xor.decode,',
   '  handler: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.handler.js",',
@@ -262,27 +269,17 @@ const swCode = [
 const uvConfig = `
 self.__uv$config = {
   prefix: "/uv/service/",
-  bare: "${RENDER_BARE}",
+  bare: "/bare/",
   encodeUrl: Ultraviolet.codec.xor.encode,
   decodeUrl: Ultraviolet.codec.xor.decode,
-  handler: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.handler.js",
-  bundle: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.bundle.js",
+  handler: "/uv/uv.handler.js",
+  bundle: "/uv/uv.bundle.js",
   config: "/uv/uv.config.js",
-  sw: "https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.sw.js"
+  sw: "/uv/uv.sw.js"
 };
 `;
 
 server.on("request", (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "*");
-  res.setHeader("Access-Control-Expose-Headers", "*");
-
-  if (req.method === "OPTIONS") {
-    res.writeHead(204);
-    return res.end();
-  }
-
   if (req.url === "/bare") req.url = "/bare/";
   if (bare.shouldRoute(req)) {
     const origWriteHead = res.writeHead;
@@ -337,40 +334,3 @@ server.on("upgrade", (req, socket, head) => {
 
 const port = process.env.PORT || 8080;
 server.listen(port, () => console.log("Server listening on " + port));
-
-function executeInFrame(rawCode) {
-      try {
-        const frame = document.getElementById("f");
-        const win = frame.contentWindow;
-        if (!win) {
-          alert("Game frame not ready yet.");
-          return;
-        }
-
-        let cleanCode = String(rawCode || "").trim();
-        if (/^javascript:/i.test(cleanCode)) {
-          cleanCode = cleanCode.replace(/^javascript:/i, "");
-          try { cleanCode = decodeURIComponent(cleanCode); } catch {}
-        }
-
-        // Run inside the proxied iframe's JS context
-        win.Function(cleanCode)();
-      } catch (err) {
-        alert("Script execution error: " + err.message);
-      }
-    }
-
-    window.addEventListener("message", (e) => {
-      if (e.data && e.data.type === "RUN_BM") {
-        executeInFrame(e.data.code);
-      }
-    });
-
-    if ("BroadcastChannel" in window) {
-      const bc = new BroadcastChannel("flowy_exec");
-      bc.onmessage = (e) => {
-        if (e.data && e.data.type === "RUN_BM") {
-          executeInFrame(e.data.code);
-        }
-      };
-    }
