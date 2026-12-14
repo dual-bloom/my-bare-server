@@ -113,7 +113,18 @@ const proxyHtml = `<!DOCTYPE html>
   <meta charset="UTF-8" />
   <script src="/baremux/index.js"></script>
   <script src="/uv/uv.bundle.js"></script>
-  <script src="/uv/uv.config.js"></script>
+  <script>
+    self.__uv$config = {
+      prefix: "/uv/service/",
+      bare: "/bare/",
+      encodeUrl: Ultraviolet.codec.xor.encode,
+      decodeUrl: Ultraviolet.codec.xor.decode,
+      handler: "/uv/uv.handler.js",
+      bundle: "/uv/uv.bundle.js",
+      config: "/uv/uv.config.js",
+      sw: "/uv/uv.sw.js"
+    };
+  </script>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; }
     #f { position: fixed; inset: 0; width: 100vw; height: 100vh; border: none; display: block; background: #ffffff; z-index: 1; }
@@ -127,6 +138,9 @@ const proxyHtml = `<!DOCTYPE html>
     const log = (msg) => { document.getElementById("log").textContent = msg; };
     (async () => {
       try {
+        if (typeof Ultraviolet === "undefined" || typeof BareMux === "undefined") {
+          throw new Error("Proxy scripts blocked by host anti-bot check. Refresh once or check /uv/uv.bundle.js.");
+        }
         log("Registering Service Worker...");
         const reg = await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
         await reg.update();
