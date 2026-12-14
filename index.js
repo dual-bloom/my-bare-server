@@ -148,7 +148,6 @@ const proxyHtml = `<!DOCTYPE html>
       }
     };
 
-    // Keep Render server awake during a full game
     setInterval(() => {
       fetch("https://my-bare-server-au1s.onrender.com/").catch(() => {});
     }, 240000);
@@ -160,7 +159,7 @@ const proxyHtml = `<!DOCTYPE html>
         }
 
         log("Registering Service Worker...");
-        const reg = await navigator.serviceWorker.register("/sw.js", { scope: __uv$config.prefix });
+        const reg = await navigator.serviceWorker.register("/sw.js?v=3", { scope: __uv$config.prefix });
         await reg.update();
         const sw = reg.installing || reg.waiting;
         if (sw && sw.state !== "activated") {
@@ -244,6 +243,8 @@ const swCode = [
   'importScripts("https://cdn.jsdelivr.net/npm/@titaniumnetwork-dev/ultraviolet@3.2.10/dist/uv.sw.js");',
   'const uv = new UVServiceWorker();',
   'let chunkBases = new Set(["https://ac.blooket.com/play-frontend/bfa1aca168c4a3d52ec5c971093e3b53eb23bd943/_next/static/chunks/"]);',
+  'self.addEventListener("install", () => self.skipWaiting());',
+  'self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));',
   'self.addEventListener("fetch", (e) => {',
   '  const url = new URL(e.request.url);',
   '  if (url.pathname.startsWith(__uv$config.prefix)) {',
@@ -315,6 +316,22 @@ server.on("request", (req, res) => {
 
   if (urlPath === "/bare" || urlPath.startsWith("/bare/")) {
     if (req.url === "/bare") req.url = "/bare/";
+
+    // Force Blooket Origin/Referer inside x-bare-headers so game-join POSTs are accepted
+    if (req.headers["x-bare-headers"]) {
+      try {
+        const bareHdrs = JSON.parse(req.headers["x-bare-headers"]);
+        const targetHost = (req.headers["x-bare-host"] || "").toLowerCase();
+        if (targetHost.endsWith("blooket.com")) {
+          bareHdrs["Origin"] = "https://play.blooket.com";
+          bareHdrs["Referer"] = "https://play.blooket.com/";
+          delete bareHdrs["origin"];
+          delete bareHdrs["referer"];
+          req.headers["x-bare-headers"] = JSON.stringify(bareHdrs);
+        }
+      } catch {}
+    }
+
     const origWriteHead = res.writeHead;
     res.writeHead = function (statusCode, statusMessage, headers) {
       const hdrs = typeof statusMessage === "object" ? statusMessage : headers;
