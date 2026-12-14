@@ -159,7 +159,7 @@ const proxyHtml = `<!DOCTYPE html>
         }
 
         log("Registering Service Worker...");
-        const reg = await navigator.serviceWorker.register("/sw.js?v=3", { scope: __uv$config.prefix });
+        const reg = await navigator.serviceWorker.register("/sw.js?v=4", { scope: __uv$config.prefix });
         await reg.update();
         const sw = reg.installing || reg.waiting;
         if (sw && sw.state !== "activated") {
@@ -183,7 +183,9 @@ const proxyHtml = `<!DOCTYPE html>
           const el = document.getElementById("log");
           if (el) el.style.display = "none";
         };
-        frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com/play");
+        if (!frame.src) {
+          frame.src = __uv$config.prefix + __uv$config.encodeUrl("https://play.blooket.com/play");
+        }
       } catch (err) {
         log("Error: " + err.message);
       }
@@ -317,7 +319,6 @@ server.on("request", (req, res) => {
   if (urlPath === "/bare" || urlPath.startsWith("/bare/")) {
     if (req.url === "/bare") req.url = "/bare/";
 
-    // Force Blooket Origin/Referer inside x-bare-headers so game-join POSTs are accepted
     if (req.headers["x-bare-headers"]) {
       try {
         const bareHdrs = JSON.parse(req.headers["x-bare-headers"]);
