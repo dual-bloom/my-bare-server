@@ -175,9 +175,24 @@ const proxyHtml = `<!DOCTYPE html>
     window.addEventListener("message", (e) => {
       if (e.data && e.data.type === "RUN_BM") {
         try {
-          document.getElementById("f").contentWindow.eval(e.data.code);
+          const frame = document.getElementById("f");
+          const win = frame.contentWindow;
+          const doc = frame.contentDocument || win.document;
+
+          // Strip leading "javascript:" if pasted from a bookmark URL
+          let cleanCode = String(e.data.code || "").trim();
+          if (/^javascript:/i.test(cleanCode)) {
+            cleanCode = cleanCode.replace(/^javascript:/i, "");
+            try { cleanCode = decodeURIComponent(cleanCode); } catch {}
+          }
+
+          // Inject a <script> element into the proxied Blooket document so UV rewrites its scope
+          const s = doc.createElement("script");
+          s.textContent = cleanCode;
+          (doc.body || doc.documentElement).appendChild(s);
+          s.remove();
         } catch (err) {
-          alert("Script error: " + err.message);
+          alert("Bookmarklet error: " + err.message);
         }
       }
     });
