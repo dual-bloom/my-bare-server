@@ -135,8 +135,8 @@ const proxyHtml = `<!DOCTYPE html>
       font-family: monospace; font-size: 11px; cursor: pointer;
     }
     #logDrawer {
-      position: fixed; bottom: 42px; left: 10px; width: 460px; max-width: calc(100vw - 20px);
-      height: 210px; z-index: 10000; display: none; flex-direction: column;
+      position: fixed; bottom: 42px; left: 10px; width: 520px; max-width: calc(100vw - 20px);
+      height: 240px; z-index: 10000; display: none; flex-direction: column;
       background: rgba(11, 13, 20, 0.94); color: #e2e8f0;
       border: 1px solid #334155; border-radius: 8px;
       font-family: monospace; font-size: 11px; overflow: hidden;
@@ -201,20 +201,51 @@ const proxyHtml = `<!DOCTYPE html>
       fetch("https://my-bare-server-au1s.onrender.com/").catch(() => {});
     }, 240000);
 
+    function decodeUvPath(pathname) {
+      if (pathname && pathname.startsWith(__uv$config.prefix)) {
+        try {
+          return __uv$config.decodeUrl(pathname.slice(__uv$config.prefix.length));
+        } catch {}
+      }
+      return pathname;
+    }
+
     function attachFrameHooks(frame) {
       try {
         const win = frame.contentWindow;
-        if (!win || win.__flowyHooked) return;
+        if (!win) return;
+
+        const currentDecoded = decodeUvPath(win.location.pathname) + (win.location.search || "");
+        log("Frame loaded -> " + currentDecoded, "ok", "FRAME");
+
+        if (win.__flowyHooked) return;
         win.__flowyHooked = true;
 
-        let currentDecoded = "";
-        try {
-          const p = win.location.pathname;
-          if (p.startsWith(__uv$config.prefix)) {
-            currentDecoded = __uv$config.decodeUrl(p.slice(__uv$config.prefix.length));
+        // Track SPA router transitions (pushState / replaceState)
+        const origPush = win.history.pushState;
+        win.history.pushState = function (state, title, url) {
+          log("Router pushState -> " + decodeUvPath(String(url)), "info", "NAV");
+          return origPush.apply(this, arguments);
+        };
+
+        const origReplace = win.history.replaceState;
+        win.history.replaceState = function (state, title, url) {
+          log("Router replaceState -> " + decodeUvPath(String(url)), "info", "NAV");
+          return origReplace.apply(this, arguments);
+        };
+
+        // Detect & log form submissions (and stop native reload if React didn't preventDefault)
+        win.document.addEventListener("submit", (ev) => {
+          log("Form submit detected (defaultPrevented=" + ev.defaultPrevented + ")", "warn", "FORM");
+          if (!ev.defaultPrevented) {
+            ev.preventDefault();
+            log("Blocked native form reload!", "warn", "FORM");
           }
-        } catch {}
-        log("Frame loaded: " + (currentDecoded || win.location.href), "ok", "FRAME");
+        }, true);
+
+        win.addEventListener("beforeunload", () => {
+          log("Frame unloading/reloading...", "warn", "FRAME");
+        });
 
         win.addEventListener("error", (ev) => {
           log("Game JS Error: " + ev.message, "error", "GAME");
@@ -224,23 +255,45 @@ const proxyHtml = `<!DOCTYPE html>
           log("Promise Rejection: " + (ev.reason?.message || ev.reason), "error", "GAME");
         });
 
+        // Log ALL fetch calls (including POST status & response snippet)
         const origFetch = win.fetch;
         win.fetch = async function (...args) {
-          const urlStr = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
-          const method = (args[1]?.method || "GET").toUpperCase();
-          if (method !== "GET") {
-            log("Fetch " + method + " -> " + urlStr.slice(0, 110), "info", "NET");
+          const rawUrl = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
+          const decodedUrl = decodeUvPath(rawUrl);
+          const method = (args[1]?.method || args[0]?.method || "GET").toUpperCase();
+          if (method !== "GET" || decodedUrl.includes("api") || decodedUrl.includes("firebase") || decodedUrl.includes("join")) {
+            log("Fetch " + method + " -> " + decodedUrl, "info", "NET");
           }
           try {
             const res = await origFetch.apply(this, args);
-            if (!res.ok) {
-              log("Fetch HTTP " + res.status + " on " + urlStr.slice(0, 110), "warn", "NET");
+            if (method !== "GET" || !res.ok || decodedUrl.includes("join")) {
+              let preview = "";
+              try { preview = (await res.clone().text()).slice(0, 140); } catch {}
+              log("Fetch " + res.status + " (" + decodedUrl + "): " + preview, res.ok ? "ok" : "error", "NET");
             }
             return res;
           } catch (err) {
-            log("Fetch FAILED (" + err.message + ") on " + urlStr.slice(0, 110), "error", "NET");
+            log("Fetch FAILED (" + err.message + ") on " + decodedUrl, "error", "NET");
             throw err;
           }
+        };
+
+        // Log XHR requests too (in case Blooket uses axios/XHR for join)
+        const origOpen = win.XMLHttpRequest.prototype.open;
+        win.XMLHttpRequest.prototype.open = function (method, url) {
+          this.__flowyMethod = method;
+          this.__flowyUrl = decodeUvPath(String(url));
+          return origOpen.apply(this, arguments);
+        };
+        const origSend = win.XMLHttpRequest.prototype.send;
+        win.XMLHttpRequest.prototype.send = function () {
+          if (this.__flowyMethod && this.__flowyMethod.toUpperCase() !== "GET") {
+            log("XHR " + this.__flowyMethod + " -> " + this.__flowyUrl, "info", "NET");
+            this.addEventListener("loadend", () => {
+              log("XHR " + this.status + " (" + this.__flowyUrl + "): " + String(this.responseText || "").slice(0, 140), this.status >= 400 ? "error" : "ok", "NET");
+            });
+          }
+          return origSend.apply(this, arguments);
         };
       } catch (err) {
         log("Could not hook frame window: " + err.message, "warn", "PROXY");
@@ -253,8 +306,8 @@ const proxyHtml = `<!DOCTYPE html>
           throw new Error("Proxy scripts blocked. Refresh once.");
         }
 
-        log("Registering Service Worker (/sw.js?v=4)...", "info");
-        const reg = await navigator.serviceWorker.register("/sw.js?v=4", { scope: __uv$config.prefix });
+        log("Registering Service Worker (/sw.js?v=5)...", "info");
+        const reg = await navigator.serviceWorker.register("/sw.js?v=5", { scope: __uv$config.prefix });
         await reg.update();
         const sw = reg.installing || reg.waiting;
         if (sw && sw.state !== "activated") {
