@@ -101,7 +101,9 @@ async function ensureBrowser() {
         "--disable-blink-features=AutomationControlled",
         "--ignore-certificate-errors",
         "--disable-web-security",
-        "--window-size=960,540"
+        "--disable-smooth-scrolling",
+        "--animation-duration-scale=0",
+        "--window-size=800,450"
       ];
 
       if (activeProxy) {
@@ -113,21 +115,34 @@ async function ensureBrowser() {
       browser = await launchChromiumWithRetry({
         acceptInsecureCerts: true,
         args: launchArgs,
-        defaultViewport: { width: 960, height: 540, deviceScaleFactor: 1 },
+        defaultViewport: { width: 800, height: 450, deviceScaleFactor: 1 },
         headless: chromium.headless
       });
 
       page = await browser.newPage();
-
-      // Bypass Content Security Policy so bookmarklets and external scripts are never blocked
       await page.setBypassCSP(true);
+
+      // Disable CSS animations on every navigation so background tiles don't hog Render's CPU
+      await page.evaluateOnNewDocument(() => {
+        const style = document.createElement("style");
+        style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }";
+        document.addEventListener("DOMContentLoaded", () => {
+          (document.head || document.documentElement).appendChild(style);
+        });
+      });
 
       await page.setRequestInterception(true);
       page.on("request", async (req) => {
         const url = req.url();
         const resourceType = req.resourceType();
 
-        if (url.includes("google-analytics.com") || url.includes("googletagmanager.com") || url.includes("sentry.io")) {
+        // Block heavy trackers and non-essential media
+        if (
+          url.includes("google-analytics.com") ||
+          url.includes("googletagmanager.com") ||
+          url.includes("sentry.io") ||
+          resourceType === "media"
+        ) {
           return req.abort();
         }
 
@@ -189,11 +204,15 @@ async function startScreencast(activePage, ws) {
     cdpSession = null;
   }
 
+  let lastSent = 0;
   cdpSession = await activePage.createCDPSession();
   cdpSession.on("Page.screencastFrame", async ({ data, sessionId }) => {
     try {
       await cdpSession.send("Page.screencastFrameAck", { sessionId });
-      if (ws.readyState === 1 && ws.bufferedAmount < 65536) {
+      const now = Date.now();
+      // Cap at ~8 FPS (120ms) and skip if socket buffer has pending bytes
+      if (ws.readyState === 1 && ws.bufferedAmount < 32768 && now - lastSent >= 120) {
+        lastSent = now;
         ws.send(Buffer.from(data, "base64"));
       }
     } catch {}
@@ -201,10 +220,10 @@ async function startScreencast(activePage, ws) {
 
   await cdpSession.send("Page.startScreencast", {
     format: "jpeg",
-    quality: 50,
-    maxWidth: 960,
-    maxHeight: 540,
-    everyNthFrame: 2
+    quality: 35,
+    maxWidth: 800,
+    maxHeight: 450,
+    everyNthFrame: 4
   });
 }
 
@@ -235,7 +254,7 @@ wss.on("connection", async (ws) => {
         if (data.type === "CLICK") {
           await activePage.mouse.click(data.x, data.y);
         } else if (data.type === "TYPE") {
-          await activePage.keyboard.type(data.text, { delay: 10 });
+          await activePage.keyboard.type(data.text, { delay: 5 });
         } else if (data.type === "KEY") {
           await activePage.keyboard.press(data.key);
         } else if (data.type === "NAV") {
@@ -249,7 +268,6 @@ wss.on("connection", async (ws) => {
           }
           sendLog("Executing script (" + code.length + " chars)...", "info");
 
-          // Execute via <script> injection with CSP bypassed so IIFEs, fetch(), and bookmarklets run natively
           await activePage.evaluate((scriptCode) => {
             const s = document.createElement("script");
             s.textContent = scriptCode;
