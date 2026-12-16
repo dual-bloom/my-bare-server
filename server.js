@@ -4,15 +4,18 @@ import { WebSocketServer } from "ws";
 import puppeteer from "puppeteer-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import chromium from "@sparticuz/chromium";
+import net from "node:net";
 
 puppeteer.use(StealthPlugin());
 
-// Replace YOUR_PROXY_IP:PORT with your actual SOCKS5 proxy address and port
-const DEFAULT_PROXY = "socks5://45.61.188.134:44499";
-const PROXY_URL = (process.env.PROXY_URL || DEFAULT_PROXY).trim();
+// Primary working SOCKS5 proxy followed by optional backups
+const PROXIES = [
+  "socks5://45.61.188.134:44499",
+  "socks5://61.9.32.30:58765"
+];
 
 const app = express();
-app.get("/", (_req, res) => res.send("Remote Runner Online (" + (PROXY_URL ? "Proxy Active" : "No Proxy") + ")"));
+app.get("/", (_req, res) => res.send("Remote Runner Online"));
 
 const server = createServer(app);
 const wss = new WebSocketServer({ server });
@@ -27,20 +30,52 @@ function broadcastLog(msg, level = "info") {
   }
 }
 
+function checkProxyAlive(proxyUrl) {
+  return new Promise((resolve) => {
+    try {
+      const u = new URL(proxyUrl);
+      const socket = net.connect({ host: u.hostname, port: Number(u.port) });
+      socket.setTimeout(2500);
+      socket.on("connect", () => { socket.destroy(); resolve(true); });
+      socket.on("timeout", () => { socket.destroy(); resolve(false); });
+      socket.on("error", () => { socket.destroy(); resolve(false); });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function pickWorkingProxy() {
+  const candidates = process.env.PROXY_URL ? [process.env.PROXY_URL.trim(), ...PROXIES] : PROXIES;
+  for (const p of candidates) {
+    if (!p) continue;
+    broadcastLog(`Testing proxy ${p}...`, "info");
+    if (await checkProxyAlive(p)) {
+      broadcastLog(`Proxy reachable: ${p}`, "ok");
+      return p;
+    }
+    broadcastLog(`Proxy unreachable: ${p}`, "error");
+  }
+  return "";
+}
+
 async function ensureBrowser() {
   if (page && !page.isClosed()) return page;
   if (browser) {
     try { await browser.close(); } catch {}
   }
 
+  const activeProxy = await pickWorkingProxy();
   const launchArgs = [
     ...chromium.args,
     "--disable-blink-features=AutomationControlled",
     "--window-size=1280,720"
   ];
 
-  if (PROXY_URL && !PROXY_URL.includes("YOUR_PROXY_IP")) {
-    launchArgs.push(`--proxy-server=${PROXY_URL}`);
+  if (activeProxy) {
+    launchArgs.push(`--proxy-server=${activeProxy}`);
+  } else {
+    broadcastLog("No working proxies responded; falling back to direct IP...", "error");
   }
 
   browser = await puppeteer.launch({
@@ -50,9 +85,9 @@ async function ensureBrowser() {
     headless: chromium.headless
   });
 
-page = await browser.newPage();
+  page = await browser.newPage();
 
-  // Fetch static CSS/JS assets from ac.blooket.com directly if the proxy IP gets 403 on the CDN
+  // Fetch static CSS/JS/SVG assets from ac.blooket.com directly so Cloudflare 403s on the proxy don't break styling
   await page.setRequestInterception(true);
   page.on("request", async (req) => {
     const url = req.url();
@@ -77,7 +112,7 @@ page = await browser.newPage();
     }
     req.continue();
   });
-  
+
   page.on("dialog", async (dialog) => {
     broadcastLog("[ALERT] " + dialog.message(), "ok");
     await dialog.accept();
@@ -89,7 +124,6 @@ page = await browser.newPage();
     }
   });
 
-  await page.goto("https://play.blooket.com/play", { waitUntil: "domcontentloaded" });
   return page;
 }
 
@@ -100,13 +134,8 @@ wss.on("connection", async (ws) => {
   };
 
   try {
-    const proxyActive = Boolean(PROXY_URL && !PROXY_URL.includes("YOUR_PROXY_IP"));
-    sendLog(
-      proxyActive ? `Launching remote browser via ${PROXY_URL}...` : "Launching remote browser (NO PROXY_URL SET)...",
-      proxyActive ? "info" : "error"
-    );
+    sendLog("Launching remote browser...", "info");
     const activePage = await ensureBrowser();
-    sendLog("Connected to play.blooket.com/play", "ok");
 
     let streaming = true;
     const streamLoop = async () => {
@@ -115,10 +144,17 @@ wss.on("connection", async (ws) => {
           const buf = await activePage.screenshot({ type: "jpeg", quality: 65 });
           if (ws.readyState === 1) ws.send(buf);
         } catch {}
-        await new Promise((r) => setTimeout(r, 120));
+        await new Promise((r) => setTimeout(r, 150));
       }
     };
     streamLoop();
+
+    sendLog("Loading play.blooket.com/play...", "info");
+    await activePage.goto("https://play.blooket.com/play", {
+      waitUntil: "domcontentloaded",
+      timeout: 60000
+    });
+    sendLog("Connected to play.blooket.com/play", "ok");
 
     ws.on("message", async (raw) => {
       try {
@@ -130,7 +166,7 @@ wss.on("connection", async (ws) => {
         } else if (data.type === "KEY") {
           await activePage.keyboard.press(data.key);
         } else if (data.type === "NAV") {
-          await activePage.goto(data.url, { waitUntil: "domcontentloaded" });
+          await activePage.goto(data.url, { waitUntil: "domcontentloaded", timeout: 60000 });
           sendLog("Navigated to " + data.url, "ok");
         } else if (data.type === "EVAL") {
           let code = String(data.code || "").trim();
