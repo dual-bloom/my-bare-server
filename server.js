@@ -8,7 +8,7 @@ import chromium from "@sparticuz/chromium";
 puppeteer.use(StealthPlugin());
 
 // Replace YOUR_PROXY_IP:PORT with your actual SOCKS5 proxy address and port
-const DEFAULT_PROXY = "socks5://YOUR_PROXY_IP:PORT";
+const DEFAULT_PROXY = "socks5://61.9.32.30:58765";
 const PROXY_URL = (process.env.PROXY_URL || DEFAULT_PROXY).trim();
 
 const app = express();
