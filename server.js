@@ -8,7 +8,6 @@ import net from "node:net";
 
 puppeteer.use(StealthPlugin());
 
-// Primary working SOCKS5 proxy first (removed 199.66.182.232:4145 due to TLS cert interception)
 const PROXIES = [
   "socks5://199.66.182.232:4145",
   "socks5://45.61.188.134:44499"
@@ -116,11 +115,23 @@ async function ensureBrowser() {
 
       page = await browser.newPage();
 
-      // Fetch static CSS/JS/SVG assets from ac.blooket.com directly so proxy 403s don't break styling
       await page.setRequestInterception(true);
       page.on("request", async (req) => {
         const url = req.url();
-        if (url.startsWith("https://ac.blooket.com/")) {
+        const resourceType = req.resourceType();
+
+        // Abort unnecessary analytics/trackers so they never stall or log 403s
+        if (url.includes("google-analytics.com") || url.includes("googletagmanager.com") || url.includes("sentry.io")) {
+          return req.abort();
+        }
+
+        // Fetch static assets (CSS, JS, fonts, images) directly so proxy IP blocks don't break styling
+        const isStaticAsset =
+          url.startsWith("https://ac.blooket.com/") ||
+          ["stylesheet", "font", "image"].includes(resourceType) ||
+          /\.(css|js|svg|png|jpg|jpeg|woff2?|ttf)(\?|$)/i.test(url);
+
+        if (isStaticAsset && !url.includes("/api/")) {
           try {
             const res = await fetch(url, {
               headers: {
@@ -130,15 +141,15 @@ async function ensureBrowser() {
             });
             if (res.ok) {
               const body = Buffer.from(await res.arrayBuffer());
-              await req.respond({
+              return await req.respond({
                 status: res.status,
-                contentType: res.headers.get("content-type") || "application/javascript",
+                contentType: res.headers.get("content-type") || "application/octet-stream",
                 body
               });
-              return;
             }
           } catch {}
         }
+
         req.continue();
       });
 
