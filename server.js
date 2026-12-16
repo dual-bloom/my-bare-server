@@ -7,8 +7,12 @@ import chromium from "@sparticuz/chromium";
 
 puppeteer.use(StealthPlugin());
 
+// Replace YOUR_PROXY_IP:PORT with your actual SOCKS5 proxy address and port
+const DEFAULT_PROXY = "socks5://YOUR_PROXY_IP:PORT";
+const PROXY_URL = (process.env.PROXY_URL || DEFAULT_PROXY).trim();
+
 const app = express();
-app.get("/", (_req, res) => res.send("Remote Runner Online"));
+app.get("/", (_req, res) => res.send("Remote Runner Online (" + (PROXY_URL ? "Proxy Active" : "No Proxy") + ")"));
 
 const server = createServer(app);
 const wss = new WebSocketServer({ server });
@@ -29,15 +33,14 @@ async function ensureBrowser() {
     try { await browser.close(); } catch {}
   }
 
-  const proxyUrl = (process.env.PROXY_URL || "socks5://61.9.32.30:58765").trim();
   const launchArgs = [
     ...chromium.args,
     "--disable-blink-features=AutomationControlled",
     "--window-size=1280,720"
   ];
 
-  if (proxyUrl) {
-    launchArgs.push(`--proxy-server=${proxyUrl}`);
+  if (PROXY_URL && !PROXY_URL.includes("YOUR_PROXY_IP")) {
+    launchArgs.push(`--proxy-server=${PROXY_URL}`);
   }
 
   browser = await puppeteer.launch({
@@ -71,10 +74,10 @@ wss.on("connection", async (ws) => {
   };
 
   try {
-    const proxyUrl = (process.env.PROXY_URL || "").trim();
+    const proxyActive = Boolean(PROXY_URL && !PROXY_URL.includes("YOUR_PROXY_IP"));
     sendLog(
-      proxyUrl ? "Launching remote browser via proxy..." : "Launching remote browser (NO PROXY_URL SET)...",
-      proxyUrl ? "info" : "error"
+      proxyActive ? `Launching remote browser via ${PROXY_URL}...` : "Launching remote browser (NO PROXY_URL SET)...",
+      proxyActive ? "info" : "error"
     );
     const activePage = await ensureBrowser();
     sendLog("Connected to play.blooket.com/play", "ok");
