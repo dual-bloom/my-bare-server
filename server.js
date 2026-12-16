@@ -1,8 +1,11 @@
 import express from "express";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
-import puppeteer from "puppeteer-core";
+import puppeteer from "puppeteer-extra";
+import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import chromium from "@sparticuz/chromium";
+
+puppeteer.use(StealthPlugin());
 
 const app = express();
 app.get("/", (_req, res) => res.send("Remote Runner Online"));
@@ -12,6 +15,13 @@ const wss = new WebSocketServer({ server });
 
 let browser = null;
 let page = null;
+let activeWs = null;
+
+function broadcastLog(msg, level = "info") {
+  if (activeWs && activeWs.readyState === 1) {
+    activeWs.send(JSON.stringify({ type: "LOG", msg, level }));
+  }
+}
 
 async function ensureBrowser() {
   if (page && !page.isClosed()) return page;
@@ -31,12 +41,15 @@ async function ensureBrowser() {
   });
 
   page = await browser.newPage();
-  await page.setUserAgent(
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-  );
 
-  await page.evaluateOnNewDocument(() => {
-    Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+  // Auto-handle alert() / confirm() / prompt() so they don't freeze headless Chrome
+  page.on("dialog", async (dialog) => {
+    broadcastLog("[ALERT] " + dialog.message(), "ok");
+    await dialog.accept();
+  });
+
+  page.on("console", (msg) => {
+    if (msg.type() === "error") broadcastLog("[PAGE ERR] " + msg.text(), "error");
   });
 
   await page.goto("https://play.blooket.com/play", { waitUntil: "domcontentloaded" });
@@ -44,6 +57,7 @@ async function ensureBrowser() {
 }
 
 wss.on("connection", async (ws) => {
+  activeWs = ws;
   const sendLog = (msg, level = "info") => {
     if (ws.readyState === 1) ws.send(JSON.stringify({ type: "LOG", msg, level }));
   };
@@ -60,7 +74,7 @@ wss.on("connection", async (ws) => {
           const buf = await activePage.screenshot({ type: "jpeg", quality: 65 });
           if (ws.readyState === 1) ws.send(buf);
         } catch {}
-        await new Promise((r) => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 120));
       }
     };
     streamLoop();
@@ -84,10 +98,10 @@ wss.on("connection", async (ws) => {
             try { code = decodeURIComponent(code); } catch {}
           }
           sendLog("Executing script (" + code.length + " chars)...", "info");
-          await activePage.evaluate((fnBody) => {
-            new Function(fnBody)();
+          const result = await activePage.evaluate((fnBody) => {
+            return new Function(fnBody)();
           }, code);
-          sendLog("Script executed cleanly inside page.", "ok");
+          sendLog("Script executed cleanly." + (result !== undefined ? " Return: " + String(result) : ""), "ok");
         }
       } catch (err) {
         sendLog("Action error: " + err.message, "error");
