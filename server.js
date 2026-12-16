@@ -25,6 +25,7 @@ let activeWs = null;
 let launchingPromise = null;
 let cachedExecPath = null;
 let cdpSession = null;
+let lastInputTime = 0;
 
 const assetCache = new Map();
 
@@ -122,7 +123,6 @@ async function ensureBrowser() {
       page = await browser.newPage();
       await page.setBypassCSP(true);
 
-      // Disable CSS animations on every navigation so background tiles don't hog Render's CPU
       await page.evaluateOnNewDocument(() => {
         const style = document.createElement("style");
         style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }";
@@ -136,7 +136,6 @@ async function ensureBrowser() {
         const url = req.url();
         const resourceType = req.resourceType();
 
-        // Block heavy trackers and non-essential media
         if (
           url.includes("google-analytics.com") ||
           url.includes("googletagmanager.com") ||
@@ -208,9 +207,12 @@ async function startScreencast(activePage, ws) {
   cdpSession = await activePage.createCDPSession();
   cdpSession.on("Page.screencastFrame", async ({ data, sessionId }) => {
     try {
-      await cdpSession.send("Page.screencastFrameAck", { sessionId });
       const now = Date.now();
-      // Cap at ~8 FPS (120ms) and skip if socket buffer has pending bytes
+      // Briefly yield CPU to pending mouse/keyboard events before acking the next frame
+      if (now - lastInputTime < 80) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      await cdpSession.send("Page.screencastFrameAck", { sessionId });
       if (ws.readyState === 1 && ws.bufferedAmount < 32768 && now - lastSent >= 120) {
         lastSent = now;
         ws.send(Buffer.from(data, "base64"));
@@ -251,12 +253,18 @@ wss.on("connection", async (ws) => {
     ws.on("message", async (raw) => {
       try {
         const data = JSON.parse(raw.toString());
-        if (data.type === "CLICK") {
-          await activePage.mouse.click(data.x, data.y);
-        } else if (data.type === "TYPE") {
-          await activePage.keyboard.type(data.text, { delay: 5 });
+        lastInputTime = Date.now();
+
+        if (data.type === "CLICK" && cdpSession) {
+          const x = Math.round(data.x);
+          const y = Math.round(data.y);
+          cdpSession.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }).catch(() => {});
+          cdpSession.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }).catch(() => {});
+        } else if (data.type === "TYPE" && cdpSession) {
+          // Instant text insertion in 1 single CDP call instead of key-by-key typing
+          cdpSession.send("Input.insertText", { text: String(data.text || "") }).catch(() => {});
         } else if (data.type === "KEY") {
-          await activePage.keyboard.press(data.key);
+          activePage.keyboard.press(data.key).catch(() => {});
         } else if (data.type === "NAV") {
           await activePage.goto(data.url, { waitUntil: "domcontentloaded", timeout: 60000 });
           sendLog("Navigated to " + data.url, "ok");
