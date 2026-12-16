@@ -24,8 +24,8 @@ let page = null;
 let activeWs = null;
 let launchingPromise = null;
 let cachedExecPath = null;
+let cdpSession = null;
 
-// In-memory cache for static CSS/JS assets (capped at 60 items to stay well under 512MB RAM)
 const assetCache = new Map();
 
 function broadcastLog(msg, level = "info") {
@@ -100,8 +100,7 @@ async function ensureBrowser() {
         ...chromium.args,
         "--disable-blink-features=AutomationControlled",
         "--ignore-certificate-errors",
-        "--disable-gpu-vsync",
-        "--disable-frame-rate-limit",
+        "--disable-web-security",
         "--window-size=960,540"
       ];
 
@@ -120,21 +119,21 @@ async function ensureBrowser() {
 
       page = await browser.newPage();
 
+      // Bypass Content Security Policy so bookmarklets and external scripts are never blocked
+      await page.setBypassCSP(true);
+
       await page.setRequestInterception(true);
       page.on("request", async (req) => {
         const url = req.url();
         const resourceType = req.resourceType();
 
-        // Abort analytics/trackers immediately
         if (url.includes("google-analytics.com") || url.includes("googletagmanager.com") || url.includes("sentry.io")) {
           return req.abort();
         }
 
-        // Only direct-fetch static assets from ac.blooket.com (let everything else go normally)
         if (url.startsWith("https://ac.blooket.com/") && !url.includes("/api/")) {
           if (assetCache.has(url)) {
-            const cached = assetCache.get(url);
-            return req.respond(cached);
+            return req.respond(assetCache.get(url));
           }
           try {
             const res = await fetch(url, {
@@ -165,6 +164,10 @@ async function ensureBrowser() {
         await dialog.accept();
       });
 
+      page.on("pageerror", (err) => {
+        broadcastLog("[PAGE JS ERROR] " + err.message, "error");
+      });
+
       page.on("response", (res) => {
         if (res.status() === 403 || res.status() === 407) {
           broadcastLog(`[HTTP ${res.status()}] ${res.url().slice(0, 90)}`, "error");
@@ -180,6 +183,31 @@ async function ensureBrowser() {
   return launchingPromise;
 }
 
+async function startScreencast(activePage, ws) {
+  if (cdpSession) {
+    try { await cdpSession.detach(); } catch {}
+    cdpSession = null;
+  }
+
+  cdpSession = await activePage.createCDPSession();
+  cdpSession.on("Page.screencastFrame", async ({ data, sessionId }) => {
+    try {
+      await cdpSession.send("Page.screencastFrameAck", { sessionId });
+      if (ws.readyState === 1 && ws.bufferedAmount < 65536) {
+        ws.send(Buffer.from(data, "base64"));
+      }
+    } catch {}
+  });
+
+  await cdpSession.send("Page.startScreencast", {
+    format: "jpeg",
+    quality: 50,
+    maxWidth: 960,
+    maxHeight: 540,
+    everyNthFrame: 2
+  });
+}
+
 wss.on("connection", async (ws) => {
   activeWs = ws;
   const sendLog = (msg, level = "info") => {
@@ -190,24 +218,7 @@ wss.on("connection", async (ws) => {
     sendLog("Launching remote browser...", "info");
     const activePage = await ensureBrowser();
 
-    // Adaptive backpressure stream loop: never queues frames if the network is busy
-    let streaming = true;
-    const streamLoop = async () => {
-      while (streaming && ws.readyState === 1) {
-        if (ws.bufferedAmount < 65536) {
-          try {
-            const buf = await activePage.screenshot({
-              type: "jpeg",
-              quality: 45,
-              optimizeForSpeed: true
-            });
-            if (ws.readyState === 1) ws.send(buf);
-          } catch {}
-        }
-        await new Promise((r) => setTimeout(r, 120));
-      }
-    };
-    streamLoop();
+    await startScreencast(activePage, ws);
 
     if (!activePage.url().includes("play.blooket.com")) {
       sendLog("Loading play.blooket.com/play...", "info");
@@ -237,18 +248,30 @@ wss.on("connection", async (ws) => {
             try { code = decodeURIComponent(code); } catch {}
           }
           sendLog("Executing script (" + code.length + " chars)...", "info");
-          const result = await activePage.evaluate((fnBody) => {
-            return new Function(fnBody)();
+
+          // Execute via <script> injection with CSP bypassed so IIFEs, fetch(), and bookmarklets run natively
+          await activePage.evaluate((scriptCode) => {
+            const s = document.createElement("script");
+            s.textContent = scriptCode;
+            (document.head || document.documentElement).appendChild(s);
+            s.remove();
           }, code);
-          sendLog("Script executed cleanly." + (result !== undefined ? " Return: " + String(result) : ""), "ok");
+
+          sendLog("Script injected & executed.", "ok");
         }
       } catch (err) {
         sendLog("Action error: " + err.message, "error");
       }
     });
 
-    ws.on("close", () => {
-      streaming = false;
+    ws.on("close", async () => {
+      if (cdpSession) {
+        try {
+          await cdpSession.send("Page.stopScreencast");
+          await cdpSession.detach();
+        } catch {}
+        cdpSession = null;
+      }
     });
   } catch (err) {
     sendLog("Browser boot error: " + err.message, "error");
