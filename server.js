@@ -1,12 +1,7 @@
 import express from "express";
 import { createServer } from "node:http";
-import { WebSocketServer } from "ws";
-import puppeteer from "puppeteer-extra";
-import StealthPlugin from "puppeteer-extra-plugin-stealth";
-import chromium from "@sparticuz/chromium";
+import { SocksProxyAgent } from "socks-proxy-agent";
 import net from "node:net";
-
-puppeteer.use(StealthPlugin());
 
 const PROXIES = [
   "socks5://199.66.182.232:4145",
@@ -14,33 +9,17 @@ const PROXIES = [
 ];
 
 const app = express();
-app.get("/", (_req, res) => res.send("Remote Runner Online"));
-
 const server = createServer(app);
-const wss = new WebSocketServer({ server, perMessageDeflate: false });
 
-let browser = null;
-let page = null;
-let activeWs = null;
-let launchingPromise = null;
-let cachedExecPath = null;
-let cdpSession = null;
-let lastInputTime = 0;
-
-const assetCache = new Map();
-
-function broadcastLog(msg, level = "info") {
-  if (activeWs && activeWs.readyState === 1) {
-    activeWs.send(JSON.stringify({ type: "LOG", msg, level }));
-  }
-}
+// Allow large POST payloads for game joins/answers
+app.use(express.raw({ type: "*/*", limit: "10mb" }));
 
 function checkProxyAlive(proxyUrl) {
   return new Promise((resolve) => {
     try {
       const u = new URL(proxyUrl);
       const socket = net.connect({ host: u.hostname, port: Number(u.port) });
-      socket.setTimeout(2500);
+      socket.setTimeout(2000);
       socket.on("connect", () => { socket.destroy(); resolve(true); });
       socket.on("timeout", () => { socket.destroy(); resolve(false); });
       socket.on("error", () => { socket.destroy(); resolve(false); });
@@ -50,259 +29,176 @@ function checkProxyAlive(proxyUrl) {
   });
 }
 
-async function pickWorkingProxy() {
+async function getWorkingAgent() {
   for (const p of PROXIES) {
-    if (!p) continue;
-    broadcastLog(`Testing proxy ${p}...`, "info");
     if (await checkProxyAlive(p)) {
-      broadcastLog(`Proxy reachable: ${p}`, "ok");
-      return p;
-    }
-    broadcastLog(`Proxy unreachable: ${p}`, "error");
-  }
-  return "";
-}
-
-async function launchChromiumWithRetry(options) {
-  if (!cachedExecPath) {
-    cachedExecPath = await chromium.executablePath();
-    await new Promise((r) => setTimeout(r, 500));
-  }
-
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      return await puppeteer.launch({
-        ...options,
-        executablePath: cachedExecPath
-      });
-    } catch (err) {
-      if (String(err.message).includes("ETXTBSY") && attempt < 3) {
-        broadcastLog(`Chromium binary busy (attempt ${attempt}/3), retrying...`, "info");
-        await new Promise((r) => setTimeout(r, 1000 * attempt));
-        continue;
-      }
-      throw err;
+      return new SocksProxyAgent(p, { rejectUnauthorized: false });
     }
   }
+  return null;
 }
 
-async function ensureBrowser() {
-  if (page && !page.isClosed()) return page;
-  if (launchingPromise) return launchingPromise;
+// Floating script injector + URL rewriter injected into Blooket's HTML
+const INJECTED_CLIENT_SCRIPT = `
+<script>
+(function() {
+  const PROXY_ORIGIN = window.location.origin;
 
-  launchingPromise = (async () => {
-    try {
-      if (browser) {
-        try { await browser.close(); } catch {}
-      }
-
-      const activeProxy = await pickWorkingProxy();
-      const launchArgs = [
-        ...chromium.args,
-        "--disable-blink-features=AutomationControlled",
-        "--ignore-certificate-errors",
-        "--disable-web-security",
-        "--disable-smooth-scrolling",
-        "--animation-duration-scale=0",
-        "--window-size=800,450"
-      ];
-
-      if (activeProxy) {
-        launchArgs.push(`--proxy-server=${activeProxy}`);
-      } else {
-        broadcastLog("No working proxies responded; falling back to direct IP...", "error");
-      }
-
-      browser = await launchChromiumWithRetry({
-        acceptInsecureCerts: true,
-        args: launchArgs,
-        defaultViewport: { width: 800, height: 450, deviceScaleFactor: 1 },
-        headless: chromium.headless
-      });
-
-      page = await browser.newPage();
-      await page.setBypassCSP(true);
-
-      await page.evaluateOnNewDocument(() => {
-        const style = document.createElement("style");
-        style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; }";
-        document.addEventListener("DOMContentLoaded", () => {
-          (document.head || document.documentElement).appendChild(style);
-        });
-      });
-
-      await page.setRequestInterception(true);
-      page.on("request", async (req) => {
-        const url = req.url();
-        const resourceType = req.resourceType();
-
-        if (
-          url.includes("google-analytics.com") ||
-          url.includes("googletagmanager.com") ||
-          url.includes("sentry.io") ||
-          resourceType === "media"
-        ) {
-          return req.abort();
-        }
-
-        if (url.startsWith("https://ac.blooket.com/") && !url.includes("/api/")) {
-          if (assetCache.has(url)) {
-            return req.respond(assetCache.get(url));
-          }
-          try {
-            const res = await fetch(url, {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                "Referer": "https://play.blooket.com/"
-              }
-            });
-            if (res.ok) {
-              const payload = {
-                status: res.status,
-                contentType: res.headers.get("content-type") || "application/octet-stream",
-                body: Buffer.from(await res.arrayBuffer())
-              };
-              if (assetCache.size < 60 && ["stylesheet", "script", "font"].includes(resourceType)) {
-                assetCache.set(url, payload);
-              }
-              return await req.respond(payload);
-            }
-          } catch {}
-        }
-
-        req.continue();
-      });
-
-      page.on("dialog", async (dialog) => {
-        broadcastLog("[ALERT] " + dialog.message(), "ok");
-        await dialog.accept();
-      });
-
-      page.on("pageerror", (err) => {
-        broadcastLog("[PAGE JS ERROR] " + err.message, "error");
-      });
-
-      page.on("response", (res) => {
-        if (res.status() === 403 || res.status() === 407) {
-          broadcastLog(`[HTTP ${res.status()}] ${res.url().slice(0, 90)}`, "error");
-        }
-      });
-
-      return page;
-    } finally {
-      launchingPromise = null;
+  function rewriteUrl(url) {
+    if (!url || typeof url !== "string") return url;
+    if (url.startsWith(PROXY_ORIGIN) || url.startsWith("data:") || url.startsWith("blob:")) return url;
+    if (url.startsWith("//")) url = "https:" + url;
+    if (url.startsWith("https://play.blooket.com")) {
+      return url.replace("https://play.blooket.com", PROXY_ORIGIN);
     }
-  })();
-
-  return launchingPromise;
-}
-
-async function startScreencast(activePage, ws) {
-  if (cdpSession) {
-    try { await cdpSession.detach(); } catch {}
-    cdpSession = null;
+    if (url.startsWith("https://ac.blooket.com")) {
+      return url.replace("https://ac.blooket.com", PROXY_ORIGIN + "/__ac");
+    }
+    if (url.startsWith("https://api.blooket.com")) {
+      return url.replace("https://api.blooket.com", PROXY_ORIGIN + "/__api");
+    }
+    if (url.startsWith("https://fb.blooket.com")) {
+      return url.replace("https://fb.blooket.com", PROXY_ORIGIN + "/__fb");
+    }
+    return url;
   }
 
-  let lastSent = 0;
-  cdpSession = await activePage.createCDPSession();
-  cdpSession.on("Page.screencastFrame", async ({ data, sessionId }) => {
-    try {
-      const now = Date.now();
-      // Briefly yield CPU to pending mouse/keyboard events before acking the next frame
-      if (now - lastInputTime < 80) {
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      await cdpSession.send("Page.screencastFrameAck", { sessionId });
-      if (ws.readyState === 1 && ws.bufferedAmount < 32768 && now - lastSent >= 120) {
-        lastSent = now;
-        ws.send(Buffer.from(data, "base64"));
-      }
-    } catch {}
-  });
-
-  await cdpSession.send("Page.startScreencast", {
-    format: "jpeg",
-    quality: 35,
-    maxWidth: 800,
-    maxHeight: 450,
-    everyNthFrame: 4
-  });
-}
-
-wss.on("connection", async (ws) => {
-  activeWs = ws;
-  const sendLog = (msg, level = "info") => {
-    if (ws.readyState === 1) ws.send(JSON.stringify({ type: "LOG", msg, level }));
+  // Intercept fetch() and XMLHttpRequest so Blooket API calls route through Render
+  const origFetch = window.fetch;
+  window.fetch = function(input, init) {
+    if (typeof input === "string") {
+      input = rewriteUrl(input);
+    } else if (input instanceof Request) {
+      input = new Request(rewriteUrl(input.url), input);
+    }
+    return origFetch.call(this, input, init);
   };
 
+  const origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+    return origOpen.call(this, method, rewriteUrl(url), ...rest);
+  };
+
+  // Inject floating Flowy Script Runner panel directly into the page
+  window.addEventListener("DOMContentLoaded", () => {
+    const bar = document.createElement("div");
+    bar.style.cssText = "position:fixed;bottom:12px;right:12px;z-index:999999;background:#111827;color:#fff;padding:10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,0.4);font-family:sans-serif;width:280px;border:1px solid #374151;";
+    bar.innerHTML = \`
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;font-weight:bold;color:#38bdf8;">
+        <span>Flowy Script Executor</span>
+        <button id="flowy-toggle" style="background:none;border:none;color:#9ca3af;cursor:pointer;font-size:14px;">_</button>
+      </div>
+      <div id="flowy-body">
+        <textarea id="flowy-code" rows="4" placeholder="Paste bookmarklet or JS..." style="width:100%;box-sizing:border-box;background:#030712;color:#a7f3d0;border:1px solid #374151;border-radius:6px;padding:6px;font-family:monospace;font-size:11px;resize:vertical;"></textarea>
+        <button id="flowy-run" style="margin-top:6px;width:100%;background:#10b981;color:#fff;border:none;padding:7px;border-radius:6px;font-weight:bold;cursor:pointer;font-size:12px;">Run Script</button>
+      </div>
+    \`;
+    document.body.appendChild(bar);
+
+    const bodyEl = document.getElementById("flowy-body");
+    document.getElementById("flowy-toggle").onclick = () => {
+      bodyEl.style.display = bodyEl.style.display === "none" ? "block" : "none";
+    };
+
+    document.getElementById("flowy-run").onclick = () => {
+      let code = document.getElementById("flowy-code").value.trim();
+      if (!code) return;
+      if (/^javascript:/i.test(code)) {
+        code = code.replace(/^javascript:/i, "");
+        try { code = decodeURIComponent(code); } catch {}
+      }
+      const s = document.createElement("script");
+      s.textContent = code;
+      document.body.appendChild(s);
+      s.remove();
+    };
+  });
+})();
+</script>
+`;
+
+app.all("*", async (req, res) => {
   try {
-    sendLog("Launching remote browser...", "info");
-    const activePage = await ensureBrowser();
+    let targetHost = "https://play.blooket.com";
+    let targetPath = req.originalUrl;
+    let useProxy = true;
 
-    await startScreencast(activePage, ws);
-
-    if (!activePage.url().includes("play.blooket.com")) {
-      sendLog("Loading play.blooket.com/play...", "info");
-      await activePage.goto("https://play.blooket.com/play", {
-        waitUntil: "domcontentloaded",
-        timeout: 60000
-      });
+    if (targetPath.startsWith("/__ac/")) {
+      targetHost = "https://ac.blooket.com";
+      targetPath = targetPath.replace("/__ac", "");
+      useProxy = false; // Fetch static assets directly from Render to avoid CDN 403s
+    } else if (targetPath.startsWith("/__api/")) {
+      targetHost = "https://api.blooket.com";
+      targetPath = targetPath.replace("/__api", "");
+    } else if (targetPath.startsWith("/__fb/")) {
+      targetHost = "https://fb.blooket.com";
+      targetPath = targetPath.replace("/__fb", "");
     }
-    sendLog("Connected to play.blooket.com/play", "ok");
 
-    ws.on("message", async (raw) => {
-      try {
-        const data = JSON.parse(raw.toString());
-        lastInputTime = Date.now();
+    const targetUrl = targetHost + targetPath;
+    const headers = { ...req.headers };
+    delete headers.host;
+    delete headers["accept-encoding"];
+    headers.origin = "https://play.blooket.com";
+    headers.referer = "https://play.blooket.com/";
+    headers["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-        if (data.type === "CLICK" && cdpSession) {
-          const x = Math.round(data.x);
-          const y = Math.round(data.y);
-          cdpSession.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }).catch(() => {});
-          cdpSession.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }).catch(() => {});
-        } else if (data.type === "TYPE" && cdpSession) {
-          // Instant text insertion in 1 single CDP call instead of key-by-key typing
-          cdpSession.send("Input.insertText", { text: String(data.text || "") }).catch(() => {});
-        } else if (data.type === "KEY") {
-          activePage.keyboard.press(data.key).catch(() => {});
-        } else if (data.type === "NAV") {
-          await activePage.goto(data.url, { waitUntil: "domcontentloaded", timeout: 60000 });
-          sendLog("Navigated to " + data.url, "ok");
-        } else if (data.type === "EVAL") {
-          let code = String(data.code || "").trim();
-          if (/^javascript:/i.test(code)) {
-            code = code.replace(/^javascript:/i, "");
-            try { code = decodeURIComponent(code); } catch {}
-          }
-          sendLog("Executing script (" + code.length + " chars)...", "info");
+    const fetchOptions = {
+      method: req.method,
+      headers,
+      redirect: "manual"
+    };
 
-          await activePage.evaluate((scriptCode) => {
-            const s = document.createElement("script");
-            s.textContent = scriptCode;
-            (document.head || document.documentElement).appendChild(s);
-            s.remove();
-          }, code);
+    if (!["GET", "HEAD"].includes(req.method) && req.body && req.body.length > 0) {
+      fetchOptions.body = req.body;
+    }
 
-          sendLog("Script injected & executed.", "ok");
-        }
-      } catch (err) {
-        sendLog("Action error: " + err.message, "error");
+    if (useProxy) {
+      const agent = await getWorkingAgent();
+      if (agent) fetchOptions.agent = agent;
+    }
+
+    const upstream = await fetch(targetUrl, fetchOptions);
+
+    // Strip headers that block iframe embedding, cookies, or bookmarklet CSP
+    upstream.headers.forEach((value, key) => {
+      const lower = key.toLowerCase();
+      if (
+        lower === "content-security-policy" ||
+        lower === "content-security-policy-report-only" ||
+        lower === "x-frame-options" ||
+        lower === "content-encoding" ||
+        lower === "content-length" ||
+        lower === "transfer-encoding"
+      ) {
+        return;
       }
+      if (lower === "set-cookie") {
+        res.append("Set-Cookie", value.replace(/Domain=[^;]+;?/gi, "").replace(/Secure;?/gi, ""));
+        return;
+      }
+      res.setHeader(key, value);
     });
 
-    ws.on("close", async () => {
-      if (cdpSession) {
-        try {
-          await cdpSession.send("Page.stopScreencast");
-          await cdpSession.detach();
-        } catch {}
-        cdpSession = null;
-      }
-    });
+    res.status(upstream.status);
+
+    const contentType = upstream.headers.get("content-type") || "";
+    if (contentType.includes("text/html")) {
+      let html = await upstream.text();
+      html = html
+        .replace(/https:\/\/ac\.blooket\.com/g, "/__ac")
+        .replace(/https:\/\/api\.blooket\.com/g, "/__api")
+        .replace(/https:\/\/fb\.blooket\.com/g, "/__fb")
+        .replace("<head>", "<head>" + INJECTED_CLIENT_SCRIPT);
+      return res.send(html);
+    }
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.send(buf);
   } catch (err) {
-    sendLog("Browser boot error: " + err.message, "error");
+    res.status(502).send("Proxy error: " + err.message);
   }
 });
 
 const port = process.env.PORT || 8080;
-server.listen(port, () => console.log("Listening on", port));
+server.listen(port, () => console.log("Reverse proxy listening on", port));
