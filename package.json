@@ -9,6 +9,8 @@
     "@sparticuz/chromium": "^131.0.0",
     "express": "^4.19.2",
     "puppeteer-core": "^23.6.0",
+    "puppeteer-extra": "^3.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
     "ws": "^8.18.0"
   }
 }
