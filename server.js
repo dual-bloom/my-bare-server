@@ -1,7 +1,8 @@
 import express from "express";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
-import puppeteer from "puppeteer";
+import puppeteer from "puppeteer-core";
+import chromium from "@sparticuz/chromium";
 
 const app = express();
 app.get("/", (_req, res) => res.send("Remote Runner Online"));
@@ -19,23 +20,21 @@ async function ensureBrowser() {
   }
 
   browser = await puppeteer.launch({
-    headless: "new",
     args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-dev-shm-usage",
+      ...chromium.args,
       "--disable-blink-features=AutomationControlled",
       "--window-size=1280,720"
-    ]
+    ],
+    defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
+    executablePath: await chromium.executablePath(),
+    headless: chromium.headless
   });
 
   page = await browser.newPage();
-  await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
   await page.setUserAgent(
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
   );
 
-  // Remove navigator.webdriver flag before page scripts load
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(navigator, "webdriver", { get: () => undefined });
   });
@@ -54,7 +53,6 @@ wss.on("connection", async (ws) => {
     const activePage = await ensureBrowser();
     sendLog("Connected to play.blooket.com/play", "ok");
 
-    // Stream screen frames at ~10 FPS
     let streaming = true;
     const streamLoop = async () => {
       while (streaming && ws.readyState === 1) {
