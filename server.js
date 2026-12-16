@@ -17,13 +17,16 @@ const app = express();
 app.get("/", (_req, res) => res.send("Remote Runner Online"));
 
 const server = createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, perMessageDeflate: false });
 
 let browser = null;
 let page = null;
 let activeWs = null;
 let launchingPromise = null;
 let cachedExecPath = null;
+
+// In-memory cache for static CSS/JS assets (capped at 60 items to stay well under 512MB RAM)
+const assetCache = new Map();
 
 function broadcastLog(msg, level = "info") {
   if (activeWs && activeWs.readyState === 1) {
@@ -97,7 +100,9 @@ async function ensureBrowser() {
         ...chromium.args,
         "--disable-blink-features=AutomationControlled",
         "--ignore-certificate-errors",
-        "--window-size=1280,720"
+        "--disable-gpu-vsync",
+        "--disable-frame-rate-limit",
+        "--window-size=960,540"
       ];
 
       if (activeProxy) {
@@ -109,7 +114,7 @@ async function ensureBrowser() {
       browser = await launchChromiumWithRetry({
         acceptInsecureCerts: true,
         args: launchArgs,
-        defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
+        defaultViewport: { width: 960, height: 540, deviceScaleFactor: 1 },
         headless: chromium.headless
       });
 
@@ -120,18 +125,17 @@ async function ensureBrowser() {
         const url = req.url();
         const resourceType = req.resourceType();
 
-        // Abort unnecessary analytics/trackers so they never stall or log 403s
+        // Abort analytics/trackers immediately
         if (url.includes("google-analytics.com") || url.includes("googletagmanager.com") || url.includes("sentry.io")) {
           return req.abort();
         }
 
-        // Fetch static assets (CSS, JS, fonts, images) directly so proxy IP blocks don't break styling
-        const isStaticAsset =
-          url.startsWith("https://ac.blooket.com/") ||
-          ["stylesheet", "font", "image"].includes(resourceType) ||
-          /\.(css|js|svg|png|jpg|jpeg|woff2?|ttf)(\?|$)/i.test(url);
-
-        if (isStaticAsset && !url.includes("/api/")) {
+        // Only direct-fetch static assets from ac.blooket.com (let everything else go normally)
+        if (url.startsWith("https://ac.blooket.com/") && !url.includes("/api/")) {
+          if (assetCache.has(url)) {
+            const cached = assetCache.get(url);
+            return req.respond(cached);
+          }
           try {
             const res = await fetch(url, {
               headers: {
@@ -140,12 +144,15 @@ async function ensureBrowser() {
               }
             });
             if (res.ok) {
-              const body = Buffer.from(await res.arrayBuffer());
-              return await req.respond({
+              const payload = {
                 status: res.status,
                 contentType: res.headers.get("content-type") || "application/octet-stream",
-                body
-              });
+                body: Buffer.from(await res.arrayBuffer())
+              };
+              if (assetCache.size < 60 && ["stylesheet", "script", "font"].includes(resourceType)) {
+                assetCache.set(url, payload);
+              }
+              return await req.respond(payload);
             }
           } catch {}
         }
@@ -183,14 +190,21 @@ wss.on("connection", async (ws) => {
     sendLog("Launching remote browser...", "info");
     const activePage = await ensureBrowser();
 
+    // Adaptive backpressure stream loop: never queues frames if the network is busy
     let streaming = true;
     const streamLoop = async () => {
       while (streaming && ws.readyState === 1) {
-        try {
-          const buf = await activePage.screenshot({ type: "jpeg", quality: 65 });
-          if (ws.readyState === 1) ws.send(buf);
-        } catch {}
-        await new Promise((r) => setTimeout(r, 150));
+        if (ws.bufferedAmount < 65536) {
+          try {
+            const buf = await activePage.screenshot({
+              type: "jpeg",
+              quality: 45,
+              optimizeForSpeed: true
+            });
+            if (ws.readyState === 1) ws.send(buf);
+          } catch {}
+        }
+        await new Promise((r) => setTimeout(r, 120));
       }
     };
     streamLoop();
@@ -210,7 +224,7 @@ wss.on("connection", async (ws) => {
         if (data.type === "CLICK") {
           await activePage.mouse.click(data.x, data.y);
         } else if (data.type === "TYPE") {
-          await activePage.keyboard.type(data.text, { delay: 20 });
+          await activePage.keyboard.type(data.text, { delay: 10 });
         } else if (data.type === "KEY") {
           await activePage.keyboard.press(data.key);
         } else if (data.type === "NAV") {
