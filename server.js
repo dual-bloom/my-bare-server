@@ -29,12 +29,20 @@ async function ensureBrowser() {
     try { await browser.close(); } catch {}
   }
 
+  const launchArgs = [
+    ...chromium.args,
+    "--disable-blink-features=AutomationControlled",
+    "--window-size=1280,720"
+  ];
+
+  // Route Chromium traffic through your custom proxy if provided
+  // Example PROXY_URL: http://123.45.67.89:8080 or socks5://123.45.67.89:1080
+  if (process.env.PROXY_URL) {
+    launchArgs.push(`--proxy-server=${process.env.PROXY_URL}`);
+  }
+
   browser = await puppeteer.launch({
-    args: [
-      ...chromium.args,
-      "--disable-blink-features=AutomationControlled",
-      "--window-size=1280,720"
-    ],
+    args: launchArgs,
     defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
     executablePath: await chromium.executablePath(),
     headless: chromium.headless
@@ -42,7 +50,14 @@ async function ensureBrowser() {
 
   page = await browser.newPage();
 
-  // Auto-handle alert() / confirm() / prompt() so they don't freeze headless Chrome
+  // Authenticate if your proxy requires a username and password
+  if (process.env.PROXY_USER && process.env.PROXY_PASS) {
+    await page.authenticate({
+      username: process.env.PROXY_USER,
+      password: process.env.PROXY_PASS
+    });
+  }
+
   page.on("dialog", async (dialog) => {
     broadcastLog("[ALERT] " + dialog.message(), "ok");
     await dialog.accept();
@@ -63,7 +78,7 @@ wss.on("connection", async (ws) => {
   };
 
   try {
-    sendLog("Launching remote browser...", "info");
+    sendLog("Launching remote browser" + (process.env.PROXY_URL ? " via proxy..." : "..."), "info");
     const activePage = await ensureBrowser();
     sendLog("Connected to play.blooket.com/play", "ok");
 
