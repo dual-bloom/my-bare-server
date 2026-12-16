@@ -4,7 +4,6 @@ import { WebSocketServer } from "ws";
 import puppeteer from "puppeteer-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import chromium from "@sparticuz/chromium";
-import ProxyChain from "proxy-chain";
 
 puppeteer.use(StealthPlugin());
 
@@ -17,7 +16,6 @@ const wss = new WebSocketServer({ server });
 let browser = null;
 let page = null;
 let activeWs = null;
-let anonymizedProxyUrl = null;
 
 function broadcastLog(msg, level = "info") {
   if (activeWs && activeWs.readyState === 1) {
@@ -31,28 +29,15 @@ async function ensureBrowser() {
     try { await browser.close(); } catch {}
   }
 
-  let rawProxy = (process.env.PROXY_URL || "").trim();
-  const proxyUser = (process.env.PROXY_USER || "").trim();
-  const proxyPass = (process.env.PROXY_PASS || "").trim();
-
-  // Build full socks5://user:pass@host:port URL if credentials are provided separately
-  if (rawProxy && proxyUser && proxyPass && !rawProxy.includes("@")) {
-    const [proto, rest] = rawProxy.split("://");
-    rawProxy = `${proto}://${encodeURIComponent(proxyUser)}:${encodeURIComponent(proxyPass)}@${rest}`;
-  }
-
+  const proxyUrl = (process.env.PROXY_URL || "").trim();
   const launchArgs = [
     ...chromium.args,
     "--disable-blink-features=AutomationControlled",
     "--window-size=1280,720"
   ];
 
-  if (rawProxy) {
-    // Bridge SOCKS5 (and auth) into a local HTTP proxy URL that Chromium supports natively
-    if (!anonymizedProxyUrl) {
-      anonymizedProxyUrl = await ProxyChain.anonymizeProxy(rawProxy);
-    }
-    launchArgs.push(`--proxy-server=${anonymizedProxyUrl}`);
+  if (proxyUrl) {
+    launchArgs.push(`--proxy-server=${proxyUrl}`);
   }
 
   browser = await puppeteer.launch({
@@ -86,10 +71,10 @@ wss.on("connection", async (ws) => {
   };
 
   try {
-    const hasProxy = Boolean((process.env.PROXY_URL || "").trim());
+    const proxyUrl = (process.env.PROXY_URL || "").trim();
     sendLog(
-      hasProxy ? "Launching remote browser via SOCKS5 bridge..." : "Launching remote browser (NO PROXY_URL SET)...",
-      hasProxy ? "info" : "error"
+      proxyUrl ? "Launching remote browser via proxy..." : "Launching remote browser (NO PROXY_URL SET)...",
+      proxyUrl ? "info" : "error"
     );
     const activePage = await ensureBrowser();
     sendLog("Connected to play.blooket.com/play", "ok");
