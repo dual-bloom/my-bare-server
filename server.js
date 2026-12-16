@@ -10,8 +10,8 @@ puppeteer.use(StealthPlugin());
 
 // Primary working SOCKS5 proxy first (removed 199.66.182.232:4145 due to TLS cert interception)
 const PROXIES = [
-  "socks5://45.61.188.134:44499",
-  "socks5://61.9.32.30:58765"
+  "socks5://199.66.182.232:4145",
+  "socks5://45.61.188.134:44499"
 ];
 
 const app = express();
