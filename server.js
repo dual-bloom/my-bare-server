@@ -8,9 +8,9 @@ import net from "node:net";
 
 puppeteer.use(StealthPlugin());
 
-// Primary working SOCKS5 proxy followed by optional backups
+// Primary working SOCKS5 proxy first (removed 199.66.182.232:4145 due to TLS cert interception)
 const PROXIES = [
-  "socks5://199.66.182.232:4145",
+  "socks5://45.61.188.134:44499",
   "socks5://61.9.32.30:58765"
 ];
 
@@ -23,6 +23,8 @@ const wss = new WebSocketServer({ server });
 let browser = null;
 let page = null;
 let activeWs = null;
+let launchingPromise = null;
+let cachedExecPath = null;
 
 function broadcastLog(msg, level = "info") {
   if (activeWs && activeWs.readyState === 1) {
@@ -46,8 +48,7 @@ function checkProxyAlive(proxyUrl) {
 }
 
 async function pickWorkingProxy() {
-  const candidates = process.env.PROXY_URL ? [process.env.PROXY_URL.trim(), ...PROXIES] : PROXIES;
-  for (const p of candidates) {
+  for (const p of PROXIES) {
     if (!p) continue;
     broadcastLog(`Testing proxy ${p}...`, "info");
     if (await checkProxyAlive(p)) {
@@ -59,73 +60,106 @@ async function pickWorkingProxy() {
   return "";
 }
 
+async function launchChromiumWithRetry(options) {
+  if (!cachedExecPath) {
+    cachedExecPath = await chromium.executablePath();
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await puppeteer.launch({
+        ...options,
+        executablePath: cachedExecPath
+      });
+    } catch (err) {
+      if (String(err.message).includes("ETXTBSY") && attempt < 3) {
+        broadcastLog(`Chromium binary busy (attempt ${attempt}/3), retrying...`, "info");
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 async function ensureBrowser() {
   if (page && !page.isClosed()) return page;
-  if (browser) {
-    try { await browser.close(); } catch {}
-  }
+  if (launchingPromise) return launchingPromise;
 
-  const activeProxy = await pickWorkingProxy();
-  const launchArgs = [
-    ...chromium.args,
-    "--disable-blink-features=AutomationControlled",
-    "--window-size=1280,720"
-  ];
+  launchingPromise = (async () => {
+    try {
+      if (browser) {
+        try { await browser.close(); } catch {}
+      }
 
-  if (activeProxy) {
-    launchArgs.push(`--proxy-server=${activeProxy}`);
-  } else {
-    broadcastLog("No working proxies responded; falling back to direct IP...", "error");
-  }
+      const activeProxy = await pickWorkingProxy();
+      const launchArgs = [
+        ...chromium.args,
+        "--disable-blink-features=AutomationControlled",
+        "--ignore-certificate-errors",
+        "--window-size=1280,720"
+      ];
 
-  browser = await puppeteer.launch({
-    ignoreHTTPSErrors: true,
-    args: launchArgs,
-    defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
-    executablePath: await chromium.executablePath(),
-    headless: chromium.headless
-  });
+      if (activeProxy) {
+        launchArgs.push(`--proxy-server=${activeProxy}`);
+      } else {
+        broadcastLog("No working proxies responded; falling back to direct IP...", "error");
+      }
 
-  page = await browser.newPage();
+      browser = await launchChromiumWithRetry({
+        acceptInsecureCerts: true,
+        args: launchArgs,
+        defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
+        headless: chromium.headless
+      });
 
-  // Fetch static CSS/JS/SVG assets from ac.blooket.com directly so Cloudflare 403s on the proxy don't break styling
-  await page.setRequestInterception(true);
-  page.on("request", async (req) => {
-    const url = req.url();
-    if (url.startsWith("https://ac.blooket.com/")) {
-      try {
-        const res = await fetch(url, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            "Referer": "https://play.blooket.com/"
-          }
-        });
-        if (res.ok) {
-          const body = Buffer.from(await res.arrayBuffer());
-          await req.respond({
-            status: res.status,
-            contentType: res.headers.get("content-type") || "application/javascript",
-            body
-          });
-          return;
+      page = await browser.newPage();
+
+      // Fetch static CSS/JS/SVG assets from ac.blooket.com directly so proxy 403s don't break styling
+      await page.setRequestInterception(true);
+      page.on("request", async (req) => {
+        const url = req.url();
+        if (url.startsWith("https://ac.blooket.com/")) {
+          try {
+            const res = await fetch(url, {
+              headers: {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Referer": "https://play.blooket.com/"
+              }
+            });
+            if (res.ok) {
+              const body = Buffer.from(await res.arrayBuffer());
+              await req.respond({
+                status: res.status,
+                contentType: res.headers.get("content-type") || "application/javascript",
+                body
+              });
+              return;
+            }
+          } catch {}
         }
-      } catch {}
+        req.continue();
+      });
+
+      page.on("dialog", async (dialog) => {
+        broadcastLog("[ALERT] " + dialog.message(), "ok");
+        await dialog.accept();
+      });
+
+      page.on("response", (res) => {
+        if (res.status() === 403 || res.status() === 407) {
+          broadcastLog(`[HTTP ${res.status()}] ${res.url().slice(0, 90)}`, "error");
+        }
+      });
+
+      return page;
+    } finally {
+      launchingPromise = null;
     }
-    req.continue();
-  });
+  })();
 
-  page.on("dialog", async (dialog) => {
-    broadcastLog("[ALERT] " + dialog.message(), "ok");
-    await dialog.accept();
-  });
-
-  page.on("response", (res) => {
-    if (res.status() === 403 || res.status() === 407) {
-      broadcastLog(`[HTTP ${res.status()}] ${res.url().slice(0, 90)}`, "error");
-    }
-  });
-
-  return page;
+  return launchingPromise;
 }
 
 wss.on("connection", async (ws) => {
@@ -150,11 +184,13 @@ wss.on("connection", async (ws) => {
     };
     streamLoop();
 
-    sendLog("Loading play.blooket.com/play...", "info");
-    await activePage.goto("https://play.blooket.com/play", {
-      waitUntil: "domcontentloaded",
-      timeout: 60000
-    });
+    if (!activePage.url().includes("play.blooket.com")) {
+      sendLog("Loading play.blooket.com/play...", "info");
+      await activePage.goto("https://play.blooket.com/play", {
+        waitUntil: "domcontentloaded",
+        timeout: 60000
+      });
+    }
     sendLog("Connected to play.blooket.com/play", "ok");
 
     ws.on("message", async (raw) => {
