@@ -1,17 +1,8 @@
 {
-  "name": "blooket-remote-runner",
-  "version": "1.0.0",
+  "name": "blooket-reverse-proxy",
   "type": "module",
-  "scripts": {
-    "start": "node server.js"
-  },
   "dependencies": {
-    "@sparticuz/chromium": "^131.0.0",
-    "express": "^4.19.2",
-    "proxy-chain": "^2.5.4",
-    "puppeteer-core": "^23.6.0",
-    "puppeteer-extra": "^3.3.6",
-    "puppeteer-extra-plugin-stealth": "^2.11.2",
-    "ws": "^8.18.0"
+    "express": "^4.21.1",
+    "socks-proxy-agent": "^8.0.5"
   }
 }
