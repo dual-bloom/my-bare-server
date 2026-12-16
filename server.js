@@ -50,8 +50,34 @@ async function ensureBrowser() {
     headless: chromium.headless
   });
 
-  page = await browser.newPage();
+page = await browser.newPage();
 
+  // Fetch static CSS/JS assets from ac.blooket.com directly if the proxy IP gets 403 on the CDN
+  await page.setRequestInterception(true);
+  page.on("request", async (req) => {
+    const url = req.url();
+    if (url.startsWith("https://ac.blooket.com/")) {
+      try {
+        const res = await fetch(url, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Referer": "https://play.blooket.com/"
+          }
+        });
+        if (res.ok) {
+          const body = Buffer.from(await res.arrayBuffer());
+          await req.respond({
+            status: res.status,
+            contentType: res.headers.get("content-type") || "application/javascript",
+            body
+          });
+          return;
+        }
+      } catch {}
+    }
+    req.continue();
+  });
+  
   page.on("dialog", async (dialog) => {
     broadcastLog("[ALERT] " + dialog.message(), "ok");
     await dialog.accept();
