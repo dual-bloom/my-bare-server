@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import puppeteer from "puppeteer-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import chromium from "@sparticuz/chromium";
+import ProxyChain from "proxy-chain";
 
 puppeteer.use(StealthPlugin());
 
@@ -16,6 +17,7 @@ const wss = new WebSocketServer({ server });
 let browser = null;
 let page = null;
 let activeWs = null;
+let anonymizedProxyUrl = null;
 
 function broadcastLog(msg, level = "info") {
   if (activeWs && activeWs.readyState === 1) {
@@ -29,16 +31,28 @@ async function ensureBrowser() {
     try { await browser.close(); } catch {}
   }
 
+  let rawProxy = (process.env.PROXY_URL || "").trim();
+  const proxyUser = (process.env.PROXY_USER || "").trim();
+  const proxyPass = (process.env.PROXY_PASS || "").trim();
+
+  // Build full socks5://user:pass@host:port URL if credentials are provided separately
+  if (rawProxy && proxyUser && proxyPass && !rawProxy.includes("@")) {
+    const [proto, rest] = rawProxy.split("://");
+    rawProxy = `${proto}://${encodeURIComponent(proxyUser)}:${encodeURIComponent(proxyPass)}@${rest}`;
+  }
+
   const launchArgs = [
     ...chromium.args,
     "--disable-blink-features=AutomationControlled",
     "--window-size=1280,720"
   ];
 
-  // Route Chromium traffic through your custom proxy if provided
-  // Example PROXY_URL: http://123.45.67.89:8080 or socks5://123.45.67.89:1080
-  if (process.env.PROXY_URL) {
-    launchArgs.push(`--proxy-server=${process.env.PROXY_URL}`);
+  if (rawProxy) {
+    // Bridge SOCKS5 (and auth) into a local HTTP proxy URL that Chromium supports natively
+    if (!anonymizedProxyUrl) {
+      anonymizedProxyUrl = await ProxyChain.anonymizeProxy(rawProxy);
+    }
+    launchArgs.push(`--proxy-server=${anonymizedProxyUrl}`);
   }
 
   browser = await puppeteer.launch({
@@ -50,21 +64,15 @@ async function ensureBrowser() {
 
   page = await browser.newPage();
 
-  // Authenticate if your proxy requires a username and password
-  if (process.env.PROXY_USER && process.env.PROXY_PASS) {
-    await page.authenticate({
-      username: process.env.PROXY_USER,
-      password: process.env.PROXY_PASS
-    });
-  }
-
   page.on("dialog", async (dialog) => {
     broadcastLog("[ALERT] " + dialog.message(), "ok");
     await dialog.accept();
   });
 
-  page.on("console", (msg) => {
-    if (msg.type() === "error") broadcastLog("[PAGE ERR] " + msg.text(), "error");
+  page.on("response", (res) => {
+    if (res.status() === 403 || res.status() === 407) {
+      broadcastLog(`[HTTP ${res.status()}] ${res.url().slice(0, 90)}`, "error");
+    }
   });
 
   await page.goto("https://play.blooket.com/play", { waitUntil: "domcontentloaded" });
@@ -78,7 +86,11 @@ wss.on("connection", async (ws) => {
   };
 
   try {
-    sendLog("Launching remote browser" + (process.env.PROXY_URL ? " via proxy..." : "..."), "info");
+    const hasProxy = Boolean((process.env.PROXY_URL || "").trim());
+    sendLog(
+      hasProxy ? "Launching remote browser via SOCKS5 bridge..." : "Launching remote browser (NO PROXY_URL SET)...",
+      hasProxy ? "info" : "error"
+    );
     const activePage = await ensureBrowser();
     sendLog("Connected to play.blooket.com/play", "ok");
 
