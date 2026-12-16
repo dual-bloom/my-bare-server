@@ -10,7 +10,7 @@ puppeteer.use(StealthPlugin());
 
 // Primary working SOCKS5 proxy followed by optional backups
 const PROXIES = [
-  "socks5://45.61.188.134:44499",
+  "socks5://199.66.182.232:4145",
   "socks5://61.9.32.30:58765"
 ];
 
