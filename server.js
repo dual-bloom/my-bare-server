@@ -79,6 +79,7 @@ async function ensureBrowser() {
   }
 
   browser = await puppeteer.launch({
+    ignoreHTTPSErrors: true,
     args: launchArgs,
     defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
     executablePath: await chromium.executablePath(),
