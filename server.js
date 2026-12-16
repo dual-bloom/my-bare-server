@@ -29,7 +29,7 @@ async function ensureBrowser() {
     try { await browser.close(); } catch {}
   }
 
-  const proxyUrl = (process.env.PROXY_URL || "socks5://YOUR_PROXY_IP:PORT").trim();
+  const proxyUrl = (process.env.PROXY_URL || "socks5://61.9.32.30:58765").trim();
   const launchArgs = [
     ...chromium.args,
     "--disable-blink-features=AutomationControlled",
