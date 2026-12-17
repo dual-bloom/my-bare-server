@@ -158,11 +158,12 @@ app.all("*", async (req, res) => {
     headers["sec-fetch-mode"] = headers["sec-fetch-mode"] || "navigate";
     headers["sec-fetch-site"] = headers["sec-fetch-site"] || "same-origin";
 
-    const fetchOptions = {
-      method: req.method,
-      headers,
-      redirect: "manual"
-    };
+const fetchOptions = {
+  method: req.method,
+  headers,
+  redirect: "manual",
+  signal: AbortSignal.timeout(10000)
+};
 
     if (!["GET", "HEAD"].includes(req.method) && req.body && req.body.length > 0) {
       fetchOptions.body = req.body;
