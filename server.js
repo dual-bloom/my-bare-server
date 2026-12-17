@@ -4,14 +4,14 @@ import { SocksProxyAgent } from "socks-proxy-agent";
 import net from "node:net";
 
 const PROXIES = [
-  "http://ncbtasxd:3ljday9ghvqc@45.38.107.97:6014/",
+  process.env.PROXY_URL || "", // Optional: set a clean residential proxy in Render Environment vars
+  "socks5://199.66.182.232:4145",
   "socks5://45.61.188.134:44499"
-];
+].filter(Boolean);
 
 const app = express();
 const server = createServer(app);
 
-// Allow large POST payloads for game joins/answers
 app.use(express.raw({ type: "*/*", limit: "10mb" }));
 
 function checkProxyAlive(proxyUrl) {
@@ -38,7 +38,6 @@ async function getWorkingAgent() {
   return null;
 }
 
-// Floating script injector + URL rewriter injected into Blooket's HTML
 const INJECTED_CLIENT_SCRIPT = `
 <script>
 (function() {
@@ -60,10 +59,12 @@ const INJECTED_CLIENT_SCRIPT = `
     if (url.startsWith("https://fb.blooket.com")) {
       return url.replace("https://fb.blooket.com", PROXY_ORIGIN + "/__fb");
     }
+    if (url.startsWith("https://challenges.cloudflare.com")) {
+      return url.replace("https://challenges.cloudflare.com", PROXY_ORIGIN + "/__cf");
+    }
     return url;
   }
 
-  // Intercept fetch() and XMLHttpRequest so Blooket API calls route through Render
   const origFetch = window.fetch;
   window.fetch = function(input, init) {
     if (typeof input === "string") {
@@ -79,7 +80,6 @@ const INJECTED_CLIENT_SCRIPT = `
     return origOpen.call(this, method, rewriteUrl(url), ...rest);
   };
 
-  // Inject floating Flowy Script Runner panel directly into the page
   window.addEventListener("DOMContentLoaded", () => {
     const bar = document.createElement("div");
     bar.style.cssText = "position:fixed;bottom:12px;right:12px;z-index:999999;background:#111827;color:#fff;padding:10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,0.4);font-family:sans-serif;width:280px;border:1px solid #374151;";
@@ -126,22 +126,37 @@ app.all("*", async (req, res) => {
     if (targetPath.startsWith("/__ac/")) {
       targetHost = "https://ac.blooket.com";
       targetPath = targetPath.replace("/__ac", "");
-      useProxy = false; // Fetch static assets directly from Render to avoid CDN 403s
+      useProxy = false;
     } else if (targetPath.startsWith("/__api/")) {
       targetHost = "https://api.blooket.com";
       targetPath = targetPath.replace("/__api", "");
     } else if (targetPath.startsWith("/__fb/")) {
       targetHost = "https://fb.blooket.com";
       targetPath = targetPath.replace("/__fb", "");
+    } else if (targetPath.startsWith("/__cf/")) {
+      targetHost = "https://challenges.cloudflare.com";
+      targetPath = targetPath.replace("/__cf", "");
     }
 
     const targetUrl = targetHost + targetPath;
     const headers = { ...req.headers };
     delete headers.host;
     delete headers["accept-encoding"];
-    headers.origin = "https://play.blooket.com";
-    headers.referer = "https://play.blooket.com/";
+    delete headers["x-forwarded-for"];
+    delete headers["x-forwarded-host"];
+    delete headers["x-forwarded-proto"];
+
+    // Spoof modern Windows Chrome headers
+    headers["origin"] = "https://play.blooket.com";
+    headers["referer"] = "https://play.blooket.com/";
     headers["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    headers["accept-language"] = "en-US,en;q=0.9";
+    headers["sec-ch-ua"] = '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"';
+    headers["sec-ch-ua-mobile"] = "?0";
+    headers["sec-ch-ua-platform"] = '"Windows"';
+    headers["sec-fetch-dest"] = headers["sec-fetch-dest"] || "document";
+    headers["sec-fetch-mode"] = headers["sec-fetch-mode"] || "navigate";
+    headers["sec-fetch-site"] = headers["sec-fetch-site"] || "same-origin";
 
     const fetchOptions = {
       method: req.method,
@@ -160,7 +175,6 @@ app.all("*", async (req, res) => {
 
     const upstream = await fetch(targetUrl, fetchOptions);
 
-    // Strip headers that block iframe embedding, cookies, or bookmarklet CSP
     upstream.headers.forEach((value, key) => {
       const lower = key.toLowerCase();
       if (
@@ -174,7 +188,10 @@ app.all("*", async (req, res) => {
         return;
       }
       if (lower === "set-cookie") {
-        res.append("Set-Cookie", value.replace(/Domain=[^;]+;?/gi, "").replace(/Secure;?/gi, ""));
+        res.append(
+          "Set-Cookie",
+          value.replace(/Domain=[^;]+;?/gi, "").replace(/Secure;?/gi, "").replace(/SameSite=None/gi, "SameSite=Lax")
+        );
         return;
       }
       res.setHeader(key, value);
@@ -189,6 +206,7 @@ app.all("*", async (req, res) => {
         .replace(/https:\/\/ac\.blooket\.com/g, "/__ac")
         .replace(/https:\/\/api\.blooket\.com/g, "/__api")
         .replace(/https:\/\/fb\.blooket\.com/g, "/__fb")
+        .replace(/https:\/\/challenges\.cloudflare\.com/g, "/__cf")
         .replace("<head>", "<head>" + INJECTED_CLIENT_SCRIPT);
       return res.send(html);
     }
