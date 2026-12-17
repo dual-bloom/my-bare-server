@@ -4,7 +4,7 @@ import { SocksProxyAgent } from "socks-proxy-agent";
 import net from "node:net";
 
 const PROXIES = [
-  "socks5://199.66.182.232:4145",
+  "http://ncbtasxd:3ljday9ghvqc@45.38.107.97:6014/",
   "socks5://45.61.188.134:44499"
 ];
 
